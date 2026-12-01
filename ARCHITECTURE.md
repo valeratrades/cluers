@@ -244,6 +244,9 @@ previous fire-and-forget `report_api_error` spawns are awaited inline.
   bindsym ctrl+shift+a exec pluely --action audio_recording
   bindsym ctrl+shift+s exec pluely --action screenshot
   ```
+- `pluely --system-prompt <file>` (`src-tauri/src/cli.rs`) picks the file as the system prompt, as the
+  dashboard would; forwarded the same way, so a running instance takes it too. Rust holds it until a
+  renderer calls `take_cli_system_prompt` (on mount, and on the `cli-system-prompt` event).
 
 ## Overlay input region
 

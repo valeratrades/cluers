@@ -164,31 +164,7 @@ fn on_event<R: Runtime>(app: &AppHandle<R>, action: Action, state: ShortcutState
     }
 }
 
-/// `pluely --action <id>` fires the action in the running instance; compositor binds use this on Wayland.
-#[cfg(target_os = "linux")]
-pub(crate) fn cli_action(argv: &[String]) -> Result<Option<Action>, String> {
-    match argv {
-        [_] => Ok(None),
-        [_, flag, id] if flag == "--action" => id.parse().map(Some),
-        _ => Err(format!(
-            "usage: pluely [--action <action_id>], got {:?}",
-            &argv[1..]
-        )),
-    }
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn run_cli_action<R: Runtime>(app: &AppHandle<R>, argv: &[String]) {
-    let result = cli_action(argv).and_then(|a| match a {
-        Some(a) => run(app, a).map_err(|e| format!("{a:?}: {e:#}")),
-        None => Ok(()), // bare relaunch: the instance is already up
-    });
-    if let Err(e) = result {
-        tracing::error!("cli shortcut failed: {e}"); // the sending process has already exited: nothing to return to
-    }
-}
-
-fn run<R: Runtime>(app: &AppHandle<R>, action: Action) -> anyhow::Result<()> {
+pub(crate) fn run<R: Runtime>(app: &AppHandle<R>, action: Action) -> anyhow::Result<()> {
     if let Action::ToggleDashboard = action {
         return crate::window::toggle_dashboard(app).map_err(anyhow::Error::msg);
     }

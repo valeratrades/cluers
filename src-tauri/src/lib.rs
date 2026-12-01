@@ -1,5 +1,6 @@
 mod api;
 mod capture;
+mod cli;
 mod db;
 mod llm;
 mod logging;
@@ -33,29 +34,34 @@ fn get_app_version() -> String {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
-    let forwarder = match shortcuts::cli_action(&std::env::args().collect::<Vec<_>>()) {
-        Ok(action) => action.is_some(),
+    let (forwarder, system_prompt) = match cli::Cli::parse(&std::env::args().collect::<Vec<_>>()).and_then(|c| match c {
+        cli::Cli::Bare => Ok((false, cli::CliSystemPrompt::default())),
+        cli::Cli::Action(_) => Ok((true, cli::CliSystemPrompt::default())),
+        cli::Cli::SystemPrompt(path) => cli::CliSystemPrompt::read(&path).map(|p| (false, p)),
+    }) {
+        Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
             std::process::exit(2);
         }
     };
     #[cfg(not(target_os = "linux"))]
-    let forwarder = false;
+    let (forwarder, system_prompt) = (false, cli::CliSystemPrompt::default());
     logging::init(forwarder);
 
     // Get PostHog API key
     let posthog_api_key = option_env!("POSTHOG_API_KEY").unwrap_or("").to_string();
     let builder = tauri::Builder::default();
     #[cfg(target_os = "linux")]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _| {
-        shortcuts::run_cli_action(app, &argv)
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+        cli::forwarded(app, &argv, &cwd)
     }));
     #[cfg(target_os = "windows")]
     let builder = builder.manage(shortcuts::WindowVisibility {
         is_hidden: std::sync::Mutex::new(false),
     });
     let builder = builder
+        .manage(system_prompt)
         .manage(AudioState::default())
         .manage(speaker::PushToTalk::default())
         .manage(CaptureState::default())
@@ -83,6 +89,7 @@ pub fn run() {
     let builder = builder.plugin(tauri_nspanel::init());
     let handler: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
         get_app_version,
+        cli::take_cli_system_prompt,
         logging::js_log,
         window::set_window_height,
         window::set_input_region,

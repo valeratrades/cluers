@@ -457,6 +457,22 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     };
   }, []);
 
+  // `pluely --system-prompt <file>`: picked as if from the dashboard; storage events carry it to the other window
+  useEffect(() => {
+    const take = async () => {
+      const prompt = await invoke<string | null>("take_cli_system_prompt");
+      if (prompt === null) return;
+      safeLocalStorage.setItem(STORAGE_KEYS.SYSTEM_PROMPT, prompt);
+      safeLocalStorage.removeItem(STORAGE_KEYS.SELECTED_SYSTEM_PROMPT_ID);
+      setSystemPrompt(prompt);
+    };
+    void take();
+    const unlisten = listen("cli-system-prompt", () => void take());
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+
   // Listen to storage events for real-time sync (e.g., multi-tab)
   useEffect(() => {
     const handleStorageChange = (e: StorageEvent) => {
