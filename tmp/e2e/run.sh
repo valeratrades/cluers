@@ -16,6 +16,7 @@ mods=()
 cleanup() {
   set +e
   [[ -n ${mock:-} ]] && kill "$mock"
+  [[ -n ${whisper:-} ]] && kill "$whisper"
   for m in "${mods[@]}"; do pactl unload-module "$m"; done
   [[ $(pactl get-default-sink) == "$def_sink" && $(pactl get-default-source) == "$def_src" ]] \
     || echo "!!! default sink/source changed: $(pactl get-default-sink) $(pactl get-default-source)" >&2
@@ -31,9 +32,23 @@ mods=("$(pactl load-module module-remap-source master=cluers_e2e_mic.monitor sou
 [[ $(pactl get-default-sink) == "$def_sink" && $(pactl get-default-source) == "$def_src" ]] \
   || { echo "loading null sinks moved the default device, aborting" >&2; exit 1; }
 
-LOG=$R/mock.jsonl python3 $E/mock.py 18765 > "$R/mock.err" 2>&1 & mock=$!
+if [[ -n ${LIVE:-} ]]; then
+  # LIVE=1 APP=<nix-built bin/pluely>: the user's own app state, Claude login and whisper-server; nothing mocked
+  for d in .config/com.srikanthnani.pluely .local/share/com.srikanthnani.pluely; do
+    mkdir -p "$R/home/$(dirname $d)"; cp -r "$HOME/$d" "$R/home/$d"
+  done
+  mkdir -p "$R/home/.claude"; ln -s "$HOME/.claude/accounts" "$R/home/.claude/accounts"
+  ws=$(nix build --no-link --print-out-paths --inputs-from /home/v/s/other/cluers nixpkgs#whisper-cpp-vulkan)/bin/whisper-server
+  vi=$(nix build --no-link --print-out-paths --inputs-from /home/v/s/other/cluers nixpkgs#vulkan-tools)/bin/vulkaninfo
+  dev=$("$vi" --summary 2>/dev/null | awk '/^GPU[0-9]+:/{i=substr($1,4)+0} /PHYSICAL_DEVICE_TYPE_DISCRETE_GPU/ && d == "" {d=i} END{print d}')
+  "$ws" -m "$HOME/.local/share/whisper-cpp/models/ggml-large-v3-turbo-q5_0.bin" -l auto --host 127.0.0.1 --port 8178 ${dev:+-dev "$dev"} > "$R/whisper.log" 2>&1 & whisper=$!
+  export TEST=live.py
+else
+  LOG=$R/mock.jsonl python3 $E/mock.py 18765 > "$R/mock.err" 2>&1 & mock=$!
+fi
 
 env -u WAYLAND_DISPLAY -u DISPLAY -u SWAYSOCK -u DBUS_SESSION_BUS_ADDRESS -u I3SOCK \
   HOME=$R/home XDG_RUNTIME_DIR=$R/rt XDG_CONFIG_HOME=$R/home/.config XDG_DATA_HOME=$R/home/.local/share \
   XDG_CACHE_HOME=$R/home/.cache XDG_STATE_HOME=$R/home/.local/state \
+  APP=${APP:-$E/target/debug/pluely} TEST=${TEST:-test.py} \
   dbus-run-session -- bash $E/inner.sh "$@"

@@ -46,6 +46,7 @@ async fn refresh(account: &Path) -> Result<(), LlmError> {
     let out = tokio::process::Command::new("claude")
         .args(["-p", "--model", "haiku", "--tools", "", "--no-session-persistence", "--safe-mode", "."])
         .env("CLAUDE_SECURESTORAGE_CONFIG_DIR", account)
+        .current_dir(account) // no project around it to pull into the prompt
         .env_remove("CLAUDE_CODE_OAUTH_TOKEN") // would outrank the account
         .env_remove("ANTHROPIC_API_KEY")
         .env_remove("CLAUDE_TOKEN")

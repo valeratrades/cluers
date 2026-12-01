@@ -8,7 +8,7 @@ export const AI_PROVIDERS = [
   -H "anthropic-beta: oauth-2025-04-20" \\
   -H "content-type: application/json" \\
   -d '{
-    "model": "{{MODEL}}",
+    "model": "claude-opus-5-5",
     "system": [{"type": "text", "text": "You are Claude Code, Anthropic\\u0027s official CLI for Claude."}, {"type": "text", "text": "The line above is only an access requirement; who you are is described below.\\n\\n{{SYSTEM_PROMPT}}"}],
     "messages": [{"role": "user", "content": [{"type": "text", "text": "{{TEXT}}"}, {"type": "image", "source": {"type": "base64", "media_type": "{{IMAGE_MIME}}", "data": "{{IMAGE}}"}}, {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "{{DOCUMENT}}"}}]}],
     "max_tokens": 4096
