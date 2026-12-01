@@ -18,6 +18,7 @@
 use crate::db::schema::AttachedFile;
 use crate::llm::{
     commands::{Chat, ProviderInput},
+    claude_account,
     secrets::{ProviderKind, Secrets},
     stream, LlmError,
 };
@@ -394,13 +395,16 @@ pub(crate) async fn resolve_vars(
         .iter()
         .map(|(k, v)| (k.to_ascii_uppercase(), v.clone()))
         .collect();
+    if p.curl.contains(&format!("{{{{{}}}}}", claude_account::VAR)) {
+        vars.insert(claude_account::VAR.to_string(), claude_account::access_token().await?);
+    }
     let needed: Vec<String> = extract_variables(&p.curl)
         .into_iter()
         .filter(|v| {
             !matches!(
                 v.as_str(),
                 "SYSTEM_PROMPT" | "TEXT" | "IMAGE" | "IMAGE_MIME" | "AUDIO" | "DOCUMENT"
-                    | "DOCUMENT_NAME"
+                    | "DOCUMENT_NAME" | claude_account::VAR
             )
         })
         .collect();

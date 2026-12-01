@@ -1,5 +1,16 @@
 export const SPEECH_TO_TEXT_PROVIDERS = [
   {
+    // whisper-server that `nix run` starts next to the app (flake.nix)
+    id: "whisper-local",
+    name: "Local Whisper (GPU)",
+    curl: `curl -X POST http://127.0.0.1:8178/inference \\
+      -F "file={{AUDIO}}" \\
+      -F response_format=json \\
+      -F temperature=0`,
+    responseContentPath: "text",
+    streaming: false,
+  },
+  {
     id: "openai-whisper",
     name: "OpenAI Whisper",
     curl: `curl -X POST "https://api.openai.com/v1/audio/transcriptions" \\

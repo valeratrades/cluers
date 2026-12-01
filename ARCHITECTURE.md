@@ -86,6 +86,7 @@ src-tauri/src/llm/
 ├── provider.rs      curl parsing, variable substitution, message builder
 ├── stream.rs        SSE chunking and `responseContentPath` extraction
 ├── stt.rs           `stt::transcribe`: Pluely-hosted or custom curl template (-F / --data-binary / -d)
+├── claude_account.rs `{{CLAUDE_ACCOUNT_TOKEN}}`: the device's current Claude login
 └── pluely.rs        Pluely-hosted path: /api/response config, user activity
 ```
 
@@ -131,12 +132,23 @@ preference and lives in the SQLite `settings` table. The JS surface is
 set / list-names / delete / delete-all, each scoped by `kind: "ai" | "stt"`;
 secret values are never exposed to the renderer.
 
+`{{CLAUDE_ACCOUNT_TOKEN}}` is not a secret of ours: it is read per request from
+`~/.claude/accounts/current/.credentials.json` (ask_llm's account layout). An
+expired one is refreshed only by running `claude -p` on that account, since the
+CLI holds the login's lock and refresh tokens rotate.
+
+## Local STT
+
+`nix run` / `nix run .#dev` start `whisper-server` (whisper.cpp, Vulkan, on the
+first discrete GPU) on `127.0.0.1:8178` for the app's lifetime; the
+`whisper-local` STT provider is a plain curl template against it.
+
 ### Errors
 
 `LlmError` is a `thiserror` enum (`Reqwest`, `Keychain`,
 `MissingVariable`, `InvalidCurl`, `PluelyUnlicensed`, `PluelyConfig`,
 `ProviderApi { status, body }`, `CurlParse`, `Json`, `PluelyStt`,
-`SttResponse`, `DuplicateRequestId`, `Cancelled`) with
+`SttResponse`, `DuplicateRequestId`, `Cancelled`, `ClaudeAccount`) with
 a manual `serde::Serialize` impl emitting `self.to_string()`. The
 previous fire-and-forget `report_api_error` spawns are awaited inline.
 

@@ -63,20 +63,51 @@
 
           systemDeps = lib.optionals pkgs.stdenv.isLinux linuxDeps;
 
+          # the server the `whisper-local` STT provider (src/config/stt.constants.ts) points at, alive while the app is
+          whisperServer = ''
+            models="''${XDG_DATA_HOME:-$HOME/.local/share}/whisper-cpp/models"
+            model="$models/ggml-large-v3-turbo-q5_0.bin"
+            if [ ! -f "$model" ]; then
+              mkdir -p "$models"
+              whisper-cpp-download-ggml-model large-v3-turbo-q5_0 "$models"
+            fi
+            # ggml numbers Vulkan devices in enumeration order; an integrated GPU first is ~15x slower
+            dev=$(vulkaninfo --summary 2>/dev/null | awk '/^GPU[0-9]+:/{i=substr($1,4)+0} /PHYSICAL_DEVICE_TYPE_DISCRETE_GPU/ && d == "" {d=i} END{print d}')
+            whisper-server -m "$model" -l auto --host 127.0.0.1 --port 8178 ''${dev:+-dev "$dev"} &
+            whisper=$!
+            trap 'kill $whisper 2>/dev/null || true' EXIT # already gone when the port was taken
+          '';
+          whisperInputs = [ pkgs.whisper-cpp-vulkan pkgs.vulkan-tools pkgs.gawk ];
+
           dev = pkgs.writeShellApplication {
             name = "pluely-dev";
-            runtimeInputs = [ rust pkgs.nodejs_22 pkgs.pkg-config pkgs.openssl ] ++ systemDeps;
+            runtimeInputs = [ rust pkgs.nodejs_22 pkgs.pkg-config pkgs.openssl ] ++ systemDeps ++ whisperInputs;
             text = ''
               export LD_LIBRARY_PATH="${lib.makeLibraryPath systemDeps}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
               export RUST_BACKTRACE=1
               export GST_PLUGIN_SYSTEM_PATH_1_0="${lib.makeSearchPath "lib/gstreamer-1.0" gstPlugins}"
               npm install --legacy-peer-deps
-              exec npm run tauri dev "$@"
+              ${whisperServer}
+              npm run tauri dev "$@"
+            '';
+          };
+
+          run = pkgs.writeShellApplication {
+            name = "pluely-run";
+            runtimeInputs = whisperInputs;
+            text = ''
+              ${whisperServer}
+              ${self'.packages.default}/bin/${pname} "$@"
             '';
           };
         in
         {
           _module.args.pkgs = pkgs;
+
+          apps.default = {
+            type = "app";
+            program = "${run}/bin/pluely-run";
+          };
 
           # `nix run .#dev` — npm install + tauri dev with runtime libs on LD_LIBRARY_PATH
           apps.dev = {
@@ -101,7 +132,7 @@
             npmFlags = [ "--legacy-peer-deps" ];
             cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
               src = ./src-tauri;
-              hash = "sha256-ELobVqLDRDfGrjpnNGpPE3SyeuRUQm2n7+tk+vE1Wfk=";
+              hash = "sha256-hyrE5i2AHJ3g402F4/bGG1vGUC85AXMsoG/Jb0Olh2Q=";
             };
 
             nativeBuildInputs = [

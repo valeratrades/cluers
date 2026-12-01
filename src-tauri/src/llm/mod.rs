@@ -13,6 +13,7 @@
 //!   `selected_model` live in the SQLite `settings` table — the keychain is
 //!   never on the hot path of the Pluely chat/STT flow.
 
+mod claude_account;
 pub mod commands;
 pub mod pluely;
 pub mod provider;
@@ -73,6 +74,8 @@ pub enum LlmError {
     DuplicateRequestId(String),
     #[error("cancelled")]
     Cancelled,
+    #[error("claude account: {0}")]
+    ClaudeAccount(String),
 }
 
 /// Provider error bodies kept in errors and logs.
