@@ -1,13 +1,11 @@
 {
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/549bd84d6279f9852cae6225e372cc67fb91a4c1";
-    rust-overlay.url = "github:oxalica/rust-overlay/adf987c76af8d17b8256d23631bcf203f81e1a63";
-    flake-parts.url = "github:hercules-ci/flake-parts/0678d8986be1661af6bb555f3489f2fdfc31f6ff";
     v_flakes.url = "github:valeratrades/v_flakes?ref=v1.6";
   };
 
-  outputs = inputs@{ self, nixpkgs, rust-overlay, flake-parts, v_flakes, ... }:
-    flake-parts.lib.mkFlake { inherit inputs; } {
+  outputs = inputs@{ self, v_flakes, ... }:
+    let inherit (v_flakes) nixpkgs rust-overlay; in
+    v_flakes.flake-parts.lib.mkFlake { inherit inputs; } {
       systems = nixpkgs.lib.systems.flakeExposed;
 
       perSystem = { config, self', inputs', system, ... }:
@@ -61,7 +59,7 @@
             libpulseaudio
           ] ++ gstPlugins; # WebKit media pipeline needs appsink/appsrc/autoaudiosink
 
-          systemDeps = lib.optionals pkgs.stdenv.isLinux linuxDeps;
+          systemDeps = lib.optionals pkgs.stdenv.hostPlatform.isLinux linuxDeps;
 
           # the server the `whisper-local` STT provider (src/config/stt.constants.ts) points at, alive while the app is
           whisperServer = ''
@@ -107,12 +105,14 @@
           apps.default = {
             type = "app";
             program = "${run}/bin/pluely-run";
+            meta.description = "built app, with the local whisper server";
           };
 
           # `nix run .#dev` — npm install + tauri dev with runtime libs on LD_LIBRARY_PATH
           apps.dev = {
             type = "app";
             program = "${dev}/bin/pluely-dev";
+            meta.description = "npm install + tauri dev, with the local whisper server";
           };
 
           # `nix build` — runs npm install then tauri build
@@ -141,7 +141,7 @@
               pkgs.pkg-config
               pkgs.npmHooks.npmConfigHook
               pkgs.rustPlatform.cargoSetupHook
-            ] ++ lib.optionals pkgs.stdenv.isLinux [ pkgs.wrapGAppsHook3 ];
+            ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.wrapGAppsHook3 ];
 
             buildInputs = systemDeps;
 
