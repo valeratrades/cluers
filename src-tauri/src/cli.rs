@@ -1,5 +1,5 @@
-//! `pluely [--action <action_id> | --system-prompt <file>]`. A second launch hands its argv to the
-//! running instance (tauri-plugin-single-instance, D-Bus) and exits.
+//! `pluely [--action <action_id> | [--system-prompt <file>] [--screenshots <monitor>]]`. A second launch hands
+//! its argv to the running instance (tauri-plugin-single-instance, D-Bus) and exits.
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -11,24 +11,48 @@ use {
 };
 
 #[cfg(target_os = "linux")]
+const USAGE: &str = "usage: pluely [--action <action_id> | [--system-prompt <file>] [--screenshots <monitor>]]";
+
+#[cfg(target_os = "linux")]
 pub(crate) enum Cli {
-    Bare,
     Action(Action),
-    SystemPrompt(PathBuf),
+    Launch {
+        system_prompt: Option<PathBuf>,
+        screenshots: Option<String>,
+    },
 }
 
 #[cfg(target_os = "linux")]
 impl Cli {
     pub(crate) fn parse(argv: &[String]) -> Result<Self, String> {
-        match argv {
-            [_] => Ok(Self::Bare),
-            [_, flag, id] if flag == "--action" => id.parse().map(Self::Action),
-            [_, flag, path] if flag == "--system-prompt" => Ok(Self::SystemPrompt(path.into())),
-            _ => Err(format!(
-                "usage: pluely [--action <action_id> | --system-prompt <file>], got {:?}",
-                &argv[1..]
-            )),
+        if let [_, flag, id] = argv {
+            if flag == "--action" {
+                return id.parse().map(Self::Action);
+            }
         }
+        let (mut system_prompt, mut screenshots) = (None, None);
+        for pair in argv[1..].chunks(2) {
+            match pair {
+                [flag, v] if flag == "--system-prompt" && system_prompt.is_none() => system_prompt = Some(v.into()),
+                [flag, v] if flag == "--screenshots" && screenshots.is_none() => screenshots = Some(v.clone()),
+                _ => return Err(format!("{USAGE}, got {:?}", &argv[1..])),
+            }
+        }
+        Ok(Self::Launch {
+            system_prompt,
+            screenshots,
+        })
+    }
+}
+
+/// `--screenshots` must name a monitor that exists now.
+#[cfg(target_os = "linux")]
+pub(crate) fn check_monitor(monitor: &str) -> Result<(), String> {
+    let all = crate::screenshots::monitors().map_err(|e| format!("--screenshots {monitor}: {e}"))?;
+    if all.iter().any(|m| m == monitor) {
+        Ok(())
+    } else {
+        Err(format!("--screenshots {monitor}: no such monitor; available: {}", all.join(", ")))
     }
 }
 
@@ -47,12 +71,20 @@ impl CliSystemPrompt {
 #[cfg(target_os = "linux")]
 pub(crate) fn forwarded<R: Runtime>(app: &AppHandle<R>, argv: &[String], cwd: &str) {
     let result = Cli::parse(argv).and_then(|cli| match cli {
-        Cli::Bare => Ok(()), // the instance is already up
         Cli::Action(a) => shortcuts::run(app, a).map_err(|e| format!("{a:?}: {e:#}")),
-        Cli::SystemPrompt(path) => {
-            let CliSystemPrompt(prompt) = CliSystemPrompt::read(&Path::new(cwd).join(path))?;
-            *app.state::<CliSystemPrompt>().0.lock().unwrap() = prompt.into_inner().unwrap();
-            app.emit("cli-system-prompt", ()).map_err(|e| e.to_string())
+        Cli::Launch {
+            system_prompt,
+            screenshots,
+        } => {
+            if let Some(path) = system_prompt {
+                let CliSystemPrompt(prompt) = CliSystemPrompt::read(&Path::new(cwd).join(path))?;
+                *app.state::<CliSystemPrompt>().0.lock().unwrap() = prompt.into_inner().unwrap();
+                app.emit("cli-system-prompt", ()).map_err(|e| e.to_string())?;
+            }
+            match screenshots {
+                Some(monitor) => crate::screenshots::turn_on(app, monitor),
+                None => Ok(()), // a bare relaunch: the instance is already up
+            }
         }
     });
     if let Err(e) = result {

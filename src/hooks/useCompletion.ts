@@ -1,7 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { useWindowResize } from "./useWindow";
 import { useGlobalShortcuts } from "@/hooks";
-import { MAX_FILES } from "@/config";
 import { useApp } from "@/contexts";
 import {
   appendTurn,
@@ -11,7 +10,7 @@ import {
   resolveProviderInput,
 } from "@/lib";
 import type { AttachedFile, ChatConversation, ChatMessage } from "@/types";
-import { useScreenshotCapture, useStream } from "./useCompletionCore";
+import { useStream } from "./useCompletionCore";
 
 interface CompletionState {
   input: string;
@@ -27,11 +26,8 @@ export const useCompletion = () => {
     selectedAIProvider,
     allAiProviders,
     systemPrompt,
-    screenshotConfiguration,
-    setScreenshotConfiguration,
     attachedFiles,
     addAttachedFile,
-    addAttachedScreenshot,
     removeAttachedFile,
     clearAttachedFiles,
     handleAttachedFileSelect,
@@ -64,10 +60,6 @@ export const useCompletion = () => {
 
   const setResponse = useCallback((value: string) => {
     setState((prev) => ({ ...prev, response: value }));
-  }, []);
-
-  const setError = useCallback((error: string) => {
-    setState((prev) => ({ ...prev, error }));
   }, []);
 
   const runTurn = useCallback(
@@ -266,25 +258,6 @@ export const useCompletion = () => {
     };
   }, [applyConversation, startNewConversation, state.currentConversationId]);
 
-  const onCapture = useCallback(
-    async (shot: AttachedFile, autoPrompt: string | null) => {
-      if (autoPrompt) {
-        await runTurn(autoPrompt, [shot]);
-      } else if (attachedFiles.length >= MAX_FILES) {
-        setError(`You can only upload ${MAX_FILES} files`);
-      } else {
-        addAttachedScreenshot(shot.base64);
-      }
-    },
-    [runTurn, attachedFiles.length, setError, addAttachedScreenshot]
-  );
-
-  const { captureScreenshot, isScreenshotLoading } = useScreenshotCapture(
-    screenshotConfiguration,
-    onCapture,
-    setError
-  );
-
   const onRemoveAllFiles = () => {
     clearAttachedFiles();
     setIsFilesPopoverOpen(false);
@@ -388,13 +361,13 @@ export const useCompletion = () => {
   useEffect(() => {
     globalShortcuts.registerAudioCallback(toggleRecording);
     globalShortcuts.registerInputRef(inputRef.current);
-    globalShortcuts.registerScreenshotCallback(captureScreenshot);
+    globalShortcuts.registerAskCallback((prompt) => runTurn(prompt, []));
   }, [
     globalShortcuts.registerAudioCallback,
     globalShortcuts.registerInputRef,
-    globalShortcuts.registerScreenshotCallback,
+    globalShortcuts.registerAskCallback,
     toggleRecording,
-    captureScreenshot,
+    runTurn,
     inputRef,
   ]);
 
@@ -420,8 +393,6 @@ export const useCompletion = () => {
     startNewConversation,
     messageHistoryOpen,
     setMessageHistoryOpen,
-    screenshotConfiguration,
-    setScreenshotConfiguration,
     handleFileSelect: handleAttachedFileSelect,
     handleKeyPress,
     handlePaste: handleAttachedPaste,
@@ -432,8 +403,6 @@ export const useCompletion = () => {
     setIsFilesPopoverOpen,
     onRemoveAllFiles,
     inputRef,
-    captureScreenshot,
-    isScreenshotLoading,
     keepEngaged,
     setKeepEngaged,
   };

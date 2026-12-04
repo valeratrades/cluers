@@ -6,7 +6,6 @@ import {
   type SetStateAction,
 } from "react";
 import { useApp } from "@/contexts";
-import { MAX_FILES } from "@/config";
 import {
   appendTurn,
   getResponseSettings,
@@ -14,7 +13,7 @@ import {
   resolveProviderInput,
 } from "@/lib";
 import type { AttachedFile, ChatConversation, ChatMessage } from "@/types";
-import { useScreenshotCapture, useStream } from "./useCompletionCore";
+import { useScreenshots, useStream } from "./useCompletionCore";
 
 interface ChatCompletionState {
   input: string;
@@ -31,9 +30,7 @@ export const useChatCompletion = (
     selectedAIProvider,
     allAiProviders,
     systemPrompt,
-    screenshotConfiguration,
     attachedFiles,
-    addAttachedScreenshot,
     removeAttachedFile,
     clearAttachedFiles,
     handleAttachedFileSelect,
@@ -62,10 +59,6 @@ export const useChatCompletion = (
 
   const setInput = useCallback((value: string) => {
     setState((prev) => ({ ...prev, input: value }));
-  }, []);
-
-  const setError = useCallback((error: string) => {
-    setState((prev) => ({ ...prev, error }));
   }, []);
 
   const runTurn = useCallback(
@@ -160,24 +153,7 @@ export const useChatCompletion = (
     [state.input, attachedFiles, clearAttachedFiles, runTurn]
   );
 
-  const onCapture = useCallback(
-    async (shot: AttachedFile, autoPrompt: string | null) => {
-      if (autoPrompt) {
-        await runTurn(autoPrompt, [shot]);
-      } else if (attachedFiles.length >= MAX_FILES) {
-        setError(`You can only upload ${MAX_FILES} files`);
-      } else {
-        addAttachedScreenshot(shot.base64);
-      }
-    },
-    [runTurn, attachedFiles.length, setError, addAttachedScreenshot]
-  );
-
-  const { captureScreenshot, isScreenshotLoading } = useScreenshotCapture(
-    screenshotConfiguration,
-    onCapture,
-    setError
-  );
+  const screenshots = useScreenshots((prompt) => runTurn(prompt, []));
 
   const onRemoveAllFiles = () => {
     clearAttachedFiles();
@@ -205,7 +181,6 @@ export const useChatCompletion = (
     setIsRecording,
     micOpen,
     setMicOpen,
-    screenshotConfiguration,
     handleFileSelect: handleAttachedFileSelect,
     handleKeyPress,
     handlePaste: handleAttachedPaste,
@@ -213,8 +188,7 @@ export const useChatCompletion = (
     setIsFilesPopoverOpen,
     onRemoveAllFiles,
     inputRef,
-    captureScreenshot,
-    isScreenshotLoading,
+    screenshots,
     messagesEndRef,
   };
 };

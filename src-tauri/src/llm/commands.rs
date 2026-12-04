@@ -10,7 +10,8 @@ use crate::llm::{pluely, provider, secrets::ProviderKind, LlmError, LlmState, St
 use serde::Deserialize;
 use std::collections::HashMap;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, State};
+use crate::screenshots::{ScreenshotState, Screenshots};
+use tauri::{AppHandle, Manager, State};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,11 +82,29 @@ pub(crate) async fn complete(
             chat.message, f.name, content
         );
     }
+    let screenshots = match app.state::<ScreenshotState>().get() {
+        Screenshots::Off { .. } => false,
+        Screenshots::On { monitor, shot } => {
+            provider::check_screenshot_provider(&chat.provider)?;
+            if let Some(shot) = shot {
+                chat.message = format!("{}\n\n{}", chat.message, shot.caption(&monitor));
+                chat.attached_files.push(AttachedFile {
+                    id: "screenshot".into(),
+                    name: "screenshot.png".into(),
+                    mime: "image/png".into(),
+                    size: base64::decoded_len_estimate(shot.png_b64.len()) as u64,
+                    base64: shot.png_b64,
+                });
+            }
+            true
+        }
+    };
+    tracing::debug!(screenshots, "screenshots");
     let started = std::time::Instant::now();
     let res = if chat.provider.is_pluely_hosted {
         pluely::stream_pluely(app, &llm.http, chat, on_delta).await
     } else {
-        provider::stream_custom(&llm.http, &llm.secrets, chat, on_delta).await
+        provider::stream_custom(&llm.http, &llm.secrets, chat, screenshots.then_some(app), on_delta).await
     };
     let ms = started.elapsed().as_millis();
     match &res {
@@ -136,6 +155,11 @@ pub async fn stream_chat(
         })
         .map_err(|e| e.to_string())?;
     Ok(request_id)
+}
+
+#[tauri::command]
+pub fn check_screenshot_provider(provider: ProviderInput) -> Result<(), String> {
+    provider::check_screenshot_provider(&provider).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

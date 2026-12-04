@@ -4,7 +4,7 @@
 # Tools (once): nix develop -c cargo install tauri-driver --locked --root tmp/e2e/cargo
 #   nix build --impure --expr '(builtins.getFlake "nixpkgs").legacyPackages.x86_64-linux.python3.withPackages (p: [p.selenium])' -o tmp/e2e/py
 # Run outside nix develop (the nested sway never opens its socket inside it): tmp/e2e/run.sh [scenario ...]
-# Scenarios: see SCEN in test.py. Keychain-free run: NO_KEYRING=1 tmp/e2e/run.sh nokeyring. Artifacts in tmp/e2e/run/: app.log, mock.jsonl, NN-*.png
+# Scenarios: see SCEN in test.py. Keychain-free run: NO_KEYRING=1 tmp/e2e/run.sh nokeyring. Artifacts in tmp/e2e/run/: home/.local/state/pluely/pluely.log, mock.jsonl, NN-*.png
 set -euo pipefail
 E=/home/v/s/other/cluers/tmp/e2e
 R=$E/run

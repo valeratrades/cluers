@@ -5,6 +5,7 @@ import {
   Button,
   Markdown,
   Textarea,
+  ScreenshotControl,
 } from "@/components";
 import { loadConversation } from "@/lib";
 import { ChatConversation } from "@/types";
@@ -28,7 +29,6 @@ import { useApp } from "@/contexts";
 import {
   DeleteConfirmationDialog,
   ChatAudio,
-  ChatScreenshot,
   ChatFiles,
   AudioRecorder,
 } from ".";
@@ -269,13 +269,9 @@ const View = () => {
                     setIsRecording={completion.setIsRecording}
                     disabled={!supportsImages}
                   />
-                  <ChatScreenshot
-                    screenshotConfiguration={completion.screenshotConfiguration}
-                    attachedFiles={completion.attachedFiles}
-                    isLoading={completion.isLoading}
-                    captureScreenshot={completion.captureScreenshot}
-                    isScreenshotLoading={completion.isScreenshotLoading}
-                    disabled={!supportsImages}
+                  <ScreenshotControl
+                    {...completion.screenshots}
+                    className="size-7 lg:size-9 rounded-lg lg:rounded-xl"
                   />
                 </div>
 

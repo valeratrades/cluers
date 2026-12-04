@@ -355,14 +355,14 @@ pub async fn stream_pluely(
     }
 
     let outcome = stream::stream_sse(response, on_delta, |parsed| {
-        parsed
+        Ok(parsed
             .get("choices")
             .and_then(|c| c.as_array())
             .and_then(|a| a.first())
             .and_then(|c| c.get("delta"))
             .and_then(|d| d.get("content"))
             .and_then(|c| c.as_str())
-            .map(String::from)
+            .map(String::from))
     })
     .await;
 

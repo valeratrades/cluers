@@ -8,6 +8,7 @@ from selenium.common.exceptions import WebDriverException
 
 E = "/home/v/s/other/cluers/tmp/e2e"
 R = E + "/run"
+LOG = R + "/home/.local/state/pluely/pluely.log"  # the app's own log (src-tauri/src/logging.rs)
 FIX = "/home/v/s/other/cluers/src-tauri/tests/fixtures/vad/pauses_48000.wav"
 SYS, MIC_SINK, MIC_SRC = "cluers_e2e_sys", "cluers_e2e_mic", "cluers_e2e_micsrc"
 T0 = time.time()
@@ -39,7 +40,7 @@ def play(sink, wav):
 
 
 def log_count(pat):
-    return len(re.findall(pat, open(R + "/app.log").read()))
+    return len(re.findall(pat, open(LOG).read()))
 
 
 def wait(cond, timeout, what):
@@ -54,7 +55,7 @@ def wait(cond, timeout, what):
 
 def no_failures():
     bad = log_count(r"llm failed|stt failed")
-    assert not bad, "app.log: " + "; ".join(l for l in open(R + "/app.log").read().splitlines() if "failed" in l)[-1500:]
+    assert not bad, "pluely.log: " + "; ".join(l for l in open(LOG).read().splitlines() if "failed" in l)[-1500:]
 
 
 shots = 0
@@ -70,7 +71,7 @@ def shot(name):
 
 opts = ArgOptions()
 opts.set_capability("browserName", "wry")
-opts.set_capability("tauri:options", {"application": R + "/pluely"})
+opts.set_capability("tauri:options", {"application": R + "/pluely", "args": ["--screenshots", "HEADLESS-1"] if "screenshot" in sys.argv else []})
 d = webdriver.Remote("http://127.0.0.1:14444", options=opts)
 d.implicitly_wait(0)
 
@@ -173,11 +174,40 @@ def vad():
     click("Stop system audio capture")
 
 
-SCEN = {"typed": typed, "ptt": ptt, "vad": vad}
+def screenshot():
+    """Run with only this scenario (it launches with --screenshots HEADLESS-1): no shot yet, so the model takes one with the tool; then the button."""
+    wait(lambda: btn("Take screenshot (screenshots on)"), 10, "screenshots on at startup")
+    n, t = log_count("llm ok"), log_count("tool round")
+    inp = d.find_element(By.XPATH, "//input[@placeholder='Ask me anything...']")
+    inp.send_keys("What's on my screen right now? Look at it before answering, in two sentences.", Keys.ENTER)
+    wait(lambda: log_count("llm ok") > n or log_count("llm failed"), 120, "llm ok")
+    no_failures()
+    assert log_count("tool round") > t, "the model answered without taking a screenshot"
+    wait(lambda: btn("Screenshot preview"), 5, "thumbnail of the tool's shot")
+    time.sleep(1)
+    say("page", body()[:800])
+    shot("screenshot-tool")
+    d.find_element(By.TAG_NAME, "body").send_keys(Keys.ESCAPE)
+    time.sleep(1)
+    n = log_count("llm ok")
+    click("Take screenshot (screenshots on)")
+    wait(lambda: log_count("llm ok") > n or log_count("llm failed"), 120, "llm ok after the button")
+    no_failures()
+    time.sleep(1)
+    say("page", body()[:800])
+    shot("screenshot-button")
+    d.find_element(By.TAG_NAME, "body").send_keys(Keys.ESCAPE)
+    time.sleep(1)
+    click("Screenshot preview")
+    click_text("Delete")
+    wait(lambda: btn("Take screenshot (screenshots off)"), 5, "off after delete")
+
+
+SCEN = {"typed": typed, "ptt": ptt, "vad": vad, "screenshot": screenshot}
 results = {}
 try:
     setup()
-    for name in sys.argv[1:] or list(SCEN):
+    for name in sys.argv[1:] or [k for k in SCEN if k != "screenshot"]:
         say("=== scenario", name)
         try:
             SCEN[name]()

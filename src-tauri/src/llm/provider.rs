@@ -447,11 +447,13 @@ pub(crate) fn method(s: &str) -> Result<reqwest::Method, LlmError> {
     })
 }
 
-/// Custom-provider stream entrypoint (the non-Pluely path).
+/// Custom-provider stream entrypoint (the non-Pluely path). With `screenshot`, the `screenshot` tool is offered and
+/// its calls run until the model stops calling (Anthropic Messages only: `check_screenshot_provider`).
 pub async fn stream_custom(
     http: &reqwest::Client,
     secrets: &Secrets,
     request: Chat,
+    screenshot: Option<&tauri::AppHandle>,
     on_delta: &mut impl FnMut(String) -> Result<(), LlmError>,
 ) -> Result<String, LlmError> {
     // An attachment the template has no slot for would be silently
@@ -477,9 +479,9 @@ pub async fn stream_custom(
         request.system_prompt.clone().unwrap_or_default(),
     );
 
-    let mut body = match parsed.data {
+    let mut body = match &parsed.data {
         None => serde_json::json!({}),
-        Some(s) => serde_json::from_str(&s)
+        Some(s) => serde_json::from_str(s)
             .map_err(|e| LlmError::CurlParse(format!("body json: {e}")))?,
     };
     build_messages(
@@ -504,13 +506,103 @@ pub async fn stream_custom(
         }
     }
 
-    let url = substitute_string(&parsed.url, &vars);
+    let Some(app) = screenshot else {
+        let response = send(http, &parsed, &vars, &body).await?;
+        if !p.streaming {
+            let json: serde_json::Value = response.json().await?;
+            let content =
+                stream::extract_by_path(&json, &p.response_content_path).unwrap_or_default();
+            if !content.is_empty() {
+                on_delta(content.clone())?;
+            }
+            return Ok(content);
+        }
+        let path = p.response_content_path.clone();
+        let outcome = stream::stream_sse(response, on_delta, move |parsed| {
+            Ok(stream::extract_streaming_delta(parsed, &path))
+        })
+        .await?;
+        return Ok(outcome.full_response);
+    };
+
+    body["tools"] = serde_json::json!([{
+        "name": "screenshot",
+        "description": "Take a fresh screenshot of the user's chosen monitor. The current screenshot, when there is one, is already attached to the user's message with its age; call this when you need the screen as it is now.",
+        "input_schema": {"type": "object", "properties": {}},
+    }]);
+    let mut full = String::new();
+    for round in 0..=MAX_TOOL_ROUNDS {
+        let response = send(http, &parsed, &vars, &body).await?;
+        let reply = if p.streaming {
+            let mut reply = stream::AnthropicReply::default();
+            stream::stream_sse(response, on_delta, |ev| reply.on_event(ev)).await?;
+            reply
+        } else {
+            let reply = stream::AnthropicReply::from_message(&response.json().await?)?;
+            let text = reply.text();
+            if !text.is_empty() {
+                on_delta(text)?;
+            }
+            reply
+        };
+        let text = reply.text();
+        full.push_str(&text);
+        match reply.stop_reason.as_deref() {
+            None => return Err(LlmError::Protocol("reply without a stop_reason".into())),
+            Some("tool_use") if round == MAX_TOOL_ROUNDS => return Err(LlmError::ToolLoop(MAX_TOOL_ROUNDS)),
+            Some("tool_use") => {}
+            Some(_) => return Ok(full),
+        }
+        let mut results = Vec::new();
+        for call in reply.content.iter().filter(|b| b["type"] == "tool_use") {
+            if call["name"] != "screenshot" {
+                return Err(LlmError::Protocol(format!("call of an unknown tool: {call}")));
+            }
+            let id = &call["id"];
+            results.push(match crate::screenshots::take(app, None).await {
+                Ok((monitor, shot)) => serde_json::json!({"type": "tool_result", "tool_use_id": id, "content": [
+                    {"type": "text", "text": shot.caption(&monitor)},
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": shot.png_b64}},
+                ]}),
+                Err(e) => {
+                    tracing::warn!(error = %e, "screenshot tool failed"); // the model sees it as the tool's result
+                    serde_json::json!({"type": "tool_result", "tool_use_id": id, "is_error": true, "content": e})
+                }
+            });
+        }
+        if results.is_empty() {
+            return Err(LlmError::Protocol("stop_reason tool_use without a tool_use block".into()));
+        }
+        tracing::debug!(round, calls = results.len(), "tool round");
+        let messages = body["messages"]
+            .as_array_mut()
+            .expect("an Anthropic template has a messages array: build_messages filled it");
+        messages.push(serde_json::json!({"role": "assistant", "content": reply.content}));
+        messages.push(serde_json::json!({"role": "user", "content": results}));
+        if !text.is_empty() {
+            full.push_str("\n\n");
+            on_delta("\n\n".into())?;
+        }
+    }
+    unreachable!("the last round returns")
+}
+
+/// Tool rounds per ask before `LlmError::ToolLoop`.
+const MAX_TOOL_ROUNDS: usize = 5;
+
+async fn send(
+    http: &reqwest::Client,
+    parsed: &ParsedCurl,
+    vars: &HashMap<String, String>,
+    body: &serde_json::Value,
+) -> Result<reqwest::Response, LlmError> {
+    let url = substitute_string(&parsed.url, vars);
     let method = method(&parsed.method)?;
 
     tracing::debug!(%method, url = %parsed.url, "request"); // template url: secrets are still {{placeholders}}
     let mut req_builder = http.request(method.clone(), url);
     for (k, v) in &parsed.headers {
-        req_builder = req_builder.header(k, substitute_string(v, &vars));
+        req_builder = req_builder.header(k, substitute_string(v, vars));
     }
     req_builder = req_builder.header("Content-Type", "application/json");
 
@@ -518,7 +610,7 @@ pub async fn stream_custom(
     let response = if method == reqwest::Method::GET {
         req_builder.send()
     } else {
-        req_builder.json(&body).send()
+        req_builder.json(body).send()
     }
     .await?;
 
@@ -531,23 +623,23 @@ pub async fn stream_custom(
         };
         return Err(LlmError::ProviderApi { status, body });
     }
+    Ok(response)
+}
 
-    if !p.streaming {
-        let json: serde_json::Value = response.json().await?;
-        let content =
-            stream::extract_by_path(&json, &p.response_content_path).unwrap_or_default();
-        if !content.is_empty() {
-            on_delta(content.clone())?;
-        }
-        return Ok(content);
+/// Screenshots ride on the Anthropic Messages tool protocol and the template's `{{IMAGE}}` slot.
+pub(crate) fn check_screenshot_provider(p: &ProviderInput) -> Result<(), LlmError> {
+    let anthropic = !p.is_pluely_hosted
+        && parse_curl(&p.curl)?
+            .url
+            .split('?')
+            .next()
+            .expect("split yields at least one part")
+            .trim_end_matches('/')
+            .ends_with("/v1/messages");
+    match anthropic && p.curl.contains("{{IMAGE}}") {
+        true => Ok(()),
+        false => Err(LlmError::ToolsUnsupported(p.id.clone())),
     }
-
-    let path = p.response_content_path.clone();
-    let outcome = stream::stream_sse(response, on_delta, move |parsed| {
-        stream::extract_streaming_delta(parsed, &path)
-    })
-    .await?;
-    Ok(outcome.full_response)
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ import {
   ChangeEvent,
   ClipboardEvent,
 } from "react";
-import { AttachedFile, ChatMessage, ScreenshotConfig } from "@/types";
+import { AttachedFile, ChatMessage } from "@/types";
 
 /**
  * Type definition for the useCompletion hook return value
@@ -76,12 +76,6 @@ export interface UseCompletionReturn {
   /** Function to toggle keep engaged mode */
   setKeepEngaged: Dispatch<SetStateAction<boolean>>;
 
-  // Screenshot functionality
-  /** Current screenshot configuration settings */
-  screenshotConfiguration: ScreenshotConfig;
-  /** Function to update screenshot configuration */
-  setScreenshotConfiguration: Dispatch<SetStateAction<ScreenshotConfig>>;
-
   // File selection and keyboard handling
   /** Event handler for file input changes */
   handleFileSelect: (e: ChangeEvent<HTMLInputElement>) => void;
@@ -108,8 +102,4 @@ export interface UseCompletionReturn {
 
   /** Ref for the input element */
   inputRef: RefObject<HTMLInputElement | null>;
-  /** Function to capture a screenshot */
-  captureScreenshot: () => Promise<void>;
-  /** Whether a screenshot is currently loading */
-  isScreenshotLoading: boolean;
 }

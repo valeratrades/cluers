@@ -76,6 +76,12 @@ pub enum LlmError {
     Cancelled,
     #[error("claude account: {0}")]
     ClaudeAccount(String),
+    #[error("provider {0} cannot take screenshots: it needs an Anthropic Messages template (…/v1/messages) with an {{{{IMAGE}}}} slot")]
+    ToolsUnsupported(String),
+    #[error("the model kept calling tools after {0} rounds")]
+    ToolLoop(usize),
+    #[error("provider protocol: {0}")]
+    Protocol(String),
 }
 
 /// Provider error bodies kept in errors and logs.

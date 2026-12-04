@@ -1,5 +1,5 @@
 import { ChangeEvent, ClipboardEvent, Dispatch, SetStateAction } from "react";
-import { AttachedFile, ScreenshotConfig, TYPE_PROVIDER } from "@/types";
+import { AttachedFile, TYPE_PROVIDER } from "@/types";
 import { CursorType, CustomizableState } from "@/lib/storage";
 
 export type IContextType = {
@@ -31,10 +31,6 @@ export type IContextType = {
     provider: string;
     variables: Record<string, string>;
   }) => void;
-  screenshotConfiguration: ScreenshotConfig;
-  setScreenshotConfiguration: React.Dispatch<
-    React.SetStateAction<ScreenshotConfig>
-  >;
   customizable: CustomizableState;
   toggleAppIconVisibility: (isVisible: boolean) => Promise<void>;
   toggleAlwaysOnTop: (isEnabled: boolean) => Promise<void>;
@@ -62,7 +58,6 @@ export type IContextType = {
   // Shared attachment buffer (used by chat composer and listening mode)
   attachedFiles: AttachedFile[];
   addAttachedFile: (file: File) => Promise<void>;
-  addAttachedScreenshot: (base64: string) => void;
   removeAttachedFile: (fileId: string) => void;
   clearAttachedFiles: () => void;
   handleAttachedFileSelect: (e: ChangeEvent<HTMLInputElement>) => void;

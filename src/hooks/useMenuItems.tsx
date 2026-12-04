@@ -5,7 +5,6 @@ import {
   WandSparkles,
   AudioLinesIcon,
   SquareSlashIcon,
-  MonitorIcon,
   HomeIcon,
   PowerIcon,
   MailIcon,
@@ -48,11 +47,6 @@ export const useMenuItems = () => {
       icon: MessageSquareTextIcon,
       label: "Responses",
       href: "/responses",
-    },
-    {
-      icon: MonitorIcon,
-      label: "Screenshot",
-      href: "/screenshot",
     },
     {
       icon: AudioLinesIcon,

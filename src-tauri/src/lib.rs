@@ -1,9 +1,9 @@
 mod api;
-mod capture;
 mod cli;
 mod db;
 mod llm;
 mod logging;
+mod screenshots;
 mod shortcuts;
 mod window;
 use tauri::Manager;
@@ -11,7 +11,6 @@ use tauri::Manager;
 use tauri::{AppHandle, WebviewWindow};
 use tauri_plugin_posthog::{init as posthog_init, PostHogConfig, PostHogOptions};
 mod speaker;
-use capture::CaptureState;
 pub use speaker::turn;
 pub use speaker::vad;
 use speaker::vad::VadConfig;
@@ -34,10 +33,22 @@ fn get_app_version() -> String {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
-    let (forwarder, system_prompt) = match cli::Cli::parse(&std::env::args().collect::<Vec<_>>()).and_then(|c| match c {
-        cli::Cli::Bare => Ok((false, cli::CliSystemPrompt::default())),
-        cli::Cli::Action(_) => Ok((true, cli::CliSystemPrompt::default())),
-        cli::Cli::SystemPrompt(path) => cli::CliSystemPrompt::read(&path).map(|p| (false, p)),
+    let (forwarder, system_prompt, screenshots) = match cli::Cli::parse(&std::env::args().collect::<Vec<_>>()).and_then(|c| match c {
+        cli::Cli::Action(_) => Ok((true, cli::CliSystemPrompt::default(), screenshots::ScreenshotState::default())),
+        cli::Cli::Launch { system_prompt, screenshots } => {
+            let prompt = match system_prompt {
+                Some(path) => cli::CliSystemPrompt::read(&path)?,
+                None => cli::CliSystemPrompt::default(),
+            };
+            let shots = match screenshots {
+                Some(monitor) => {
+                    cli::check_monitor(&monitor)?;
+                    screenshots::ScreenshotState::on(monitor)
+                }
+                None => screenshots::ScreenshotState::default(),
+            };
+            Ok((false, prompt, shots))
+        }
     }) {
         Ok(x) => x,
         Err(e) => {
@@ -46,7 +57,7 @@ pub fn run() {
         }
     };
     #[cfg(not(target_os = "linux"))]
-    let (forwarder, system_prompt) = (false, cli::CliSystemPrompt::default());
+    let (forwarder, system_prompt, screenshots) = (false, cli::CliSystemPrompt::default(), screenshots::ScreenshotState::default());
     logging::init(forwarder);
 
     // Get PostHog API key
@@ -64,7 +75,7 @@ pub fn run() {
         .manage(system_prompt)
         .manage(AudioState::default())
         .manage(speaker::PushToTalk::default())
-        .manage(CaptureState::default())
+        .manage(screenshots)
         .manage(llm::LlmState::new())
         .manage(shortcuts::MoveWindowState::default())
         .plugin(tauri_plugin_opener::init())
@@ -94,10 +105,11 @@ pub fn run() {
         window::set_window_height,
         window::set_input_region,
         window::open_dashboard,
-        capture::capture_to_base64,
-        capture::start_screen_capture,
-        capture::capture_selected_area,
-        capture::close_overlay_window,
+        screenshots::screenshot_state,
+        screenshots::take_screenshot,
+        screenshots::delete_screenshot,
+        screenshots::list_monitors,
+        llm::commands::check_screenshot_provider,
         shortcuts::update_shortcuts,
         shortcuts::validate_shortcut_key,
         shortcuts::set_app_icon_visibility,

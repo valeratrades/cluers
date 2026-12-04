@@ -26,7 +26,6 @@ import {
 import {
   AttachedFile,
   IContextType,
-  ScreenshotConfig,
   TYPE_PROVIDER,
 } from "@/types";
 import { MAX_FILES } from "@/config";
@@ -105,13 +104,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   // rethrown during render so the root error boundary shows it
   const [fatal, setFatal] = useState<Error | null>(null);
 
-  const [screenshotConfiguration, setScreenshotConfiguration] =
-    useState<ScreenshotConfig>({
-      mode: "manual",
-      autoPrompt: "Analyze this screenshot and provide insights",
-      enabled: true,
-    });
-
   // Unified Customizable State
   const [customizable, setCustomizable] = useState<CustomizableState>(
     DEFAULT_CUSTOMIZABLE_STATE
@@ -168,17 +160,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     [fileToBase64]
   );
 
-  const addAttachedScreenshot = useCallback((base64: string) => {
-    const attached: AttachedFile = {
-      id: Date.now().toString() + Math.random().toString(36).slice(2, 6),
-      name: `screenshot_${Date.now()}.png`,
-      type: "image/png",
-      base64,
-      size: base64.length,
-    };
-    setAttachedFiles((prev) => [...prev, attached]);
-  }, []);
-
   const removeAttachedFile = useCallback((fileId: string) => {
     setAttachedFiles((prev) => prev.filter((f) => f.id !== fileId));
   }, []);
@@ -234,7 +215,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     [attachedFiles.length, addAttachedFile]
   );
 
-  // Function to load AI, STT, system prompt and screenshot config data from storage
+  // Function to load AI, STT and system prompt data from storage
   const loadData = () => {
     // Load system prompt
     const savedSystemPrompt = safeLocalStorage.getItem(
@@ -242,27 +223,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     );
     if (savedSystemPrompt) {
       setSystemPrompt(savedSystemPrompt || DEFAULT_SYSTEM_PROMPT);
-    }
-
-    // Load screenshot configuration
-    const savedScreenshotConfig = safeLocalStorage.getItem(
-      STORAGE_KEYS.SCREENSHOT_CONFIG
-    );
-    if (savedScreenshotConfig) {
-      try {
-        const parsed = JSON.parse(savedScreenshotConfig);
-        if (typeof parsed === "object" && parsed !== null) {
-          setScreenshotConfiguration({
-            mode: parsed.mode || "manual",
-            autoPrompt:
-              parsed.autoPrompt ||
-              "Analyze this screenshot and provide insights",
-            enabled: parsed.enabled !== undefined ? parsed.enabled : false,
-          });
-        }
-      } catch {
-        console.warn("Failed to parse screenshot configuration");
-      }
     }
 
     try {
@@ -487,7 +447,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         e.key === STORAGE_KEYS.CUSTOM_SPEECH_PROVIDERS ||
         e.key === STORAGE_KEYS.SELECTED_STT_PROVIDER ||
         e.key === STORAGE_KEYS.SYSTEM_PROMPT ||
-        e.key === STORAGE_KEYS.SCREENSHOT_CONFIG ||
         e.key === STORAGE_KEYS.CUSTOMIZABLE ||
         e.key === STORAGE_KEYS.SELECTED_AUDIO_DEVICES
       ) {
@@ -707,8 +666,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     selectedSttProvider,
     onSetSelectedSttProvider,
     sttMigrationError,
-    screenshotConfiguration,
-    setScreenshotConfiguration,
     customizable,
     toggleAppIconVisibility,
     toggleAlwaysOnTop,
@@ -725,7 +682,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     setSupportsImages,
     attachedFiles,
     addAttachedFile,
-    addAttachedScreenshot,
     removeAttachedFile,
     clearAttachedFiles,
     handleAttachedFileSelect,

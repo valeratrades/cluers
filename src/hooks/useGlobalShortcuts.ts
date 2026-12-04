@@ -5,6 +5,7 @@ import { useEffect } from "react";
 let inputEl: HTMLInputElement | null = null;
 let onAudio: (() => void) | null = null;
 let onScreenshot: (() => void | Promise<void>) | null = null;
+let onAsk: ((prompt: string) => unknown) | null = null;
 let onSystemAudio: (() => void) | null = null;
 
 const registry = {
@@ -20,6 +21,11 @@ const registry = {
   registerSystemAudioCallback: (callback: () => void) => {
     onSystemAudio = callback;
   },
+  /** The overlay's typed-chat turn (useCompletion), for asks that do not come from its input. */
+  registerAskCallback: (callback: (prompt: string) => unknown) => {
+    onAsk = callback;
+  },
+  ask: (prompt: string) => onAsk!(prompt),
 };
 
 export const useGlobalShortcuts = () => registry;

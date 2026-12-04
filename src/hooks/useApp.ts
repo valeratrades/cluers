@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { useTitles, useSystemAudio, useGlobalShortcutListeners } from "@/hooks";
+import {
+  useTitles,
+  useSystemAudio,
+  useGlobalShortcuts,
+  useGlobalShortcutListeners,
+} from "@/hooks";
+import { useScreenshots } from "./useCompletionCore";
 import { listen } from "@tauri-apps/api/event";
 import { getShortcutsConfig } from "@/lib/storage";
 import { invoke } from "@tauri-apps/api/core";
@@ -16,6 +22,17 @@ export const useApp = () => {
   const capturing = useRef(false);
   capturing.current = systemAudio.capturing;
   useGlobalShortcutListeners(() => capturing.current);
+  const globalShortcuts = useGlobalShortcuts();
+  // a shot taken during a capture is asked like a transcript, through the capture's turn queue
+  const screenshots = useScreenshots((prompt) =>
+    capturing.current
+      ? invoke("system_audio_control", { control: { kind: "prompt", text: prompt } })
+      : globalShortcuts.ask(prompt)
+  );
+  useEffect(
+    () => globalShortcuts.registerScreenshotCallback(() => screenshots.take()),
+    [globalShortcuts, screenshots.take]
+  );
 
   useEffect(() => {
     (async () => {
@@ -121,5 +138,6 @@ export const useApp = () => {
     handleSelectConversation,
     handleNewConversation,
     systemAudio,
+    screenshots,
   };
 };

@@ -148,7 +148,8 @@ first discrete GPU) on `127.0.0.1:8178` for the app's lifetime; the
 `LlmError` is a `thiserror` enum (`Reqwest`, `Keychain`,
 `MissingVariable`, `InvalidCurl`, `PluelyUnlicensed`, `PluelyConfig`,
 `ProviderApi { status, body }`, `CurlParse`, `Json`, `PluelyStt`,
-`SttResponse`, `DuplicateRequestId`, `Cancelled`, `ClaudeAccount`) with
+`SttResponse`, `DuplicateRequestId`, `Cancelled`, `ClaudeAccount`, `ToolsUnsupported`,
+`ToolLoop`, `Protocol`) with
 a manual `serde::Serialize` impl emitting `self.to_string()`. The
 previous fire-and-forget `report_api_error` spawns are awaited inline.
 
@@ -244,9 +245,40 @@ previous fire-and-forget `report_api_error` spawns are awaited inline.
   bindsym ctrl+shift+a exec pluely --action audio_recording
   bindsym ctrl+shift+s exec pluely --action screenshot
   ```
-- `pluely --system-prompt <file>` (`src-tauri/src/cli.rs`) picks the file as the system prompt, as the
-  dashboard would; forwarded the same way, so a running instance takes it too. Rust holds it until a
-  renderer calls `take_cli_system_prompt` (on mount, and on the `cli-system-prompt` event).
+- `pluely [--system-prompt <file>] [--screenshots <monitor>]` (`src-tauri/src/cli.rs`, flag/value
+  pairs, each at most once). `--system-prompt` picks the file as the system prompt, as the dashboard
+  would; Rust holds it until a renderer calls `take_cli_system_prompt` (on mount, and on the
+  `cli-system-prompt` event). `--screenshots` turns screenshots on (see Screenshots). Both are
+  forwarded the same way, so a running instance takes them too; an unknown monitor exits 2 naming the
+  available ones.
+
+## Screenshots
+
+`src-tauri/src/screenshots.rs`. One current screenshot of one chosen monitor, held in memory only.
+
+```
+Off { monitor: Option<String> } ──take(monitor?)──► On { monitor, shot: Option<Shot> }
+        ▲                                               │
+        └──────────────── delete_screenshot ────────────┘
+```
+
+- "On" at startup comes from `--screenshots <monitor>` alone (`On`, no shot). Every change emits
+  `screenshot-changed` with the whole state to every window; there are no secrets in it.
+- Capture: Wayland (`WAYLAND_DISPLAY`) shoots with `grim -o <output>` and lists outputs by their
+  `wl_output` (v4) names; elsewhere xcap. xcap on Wayland goes through the desktop portal, which is
+  missing on bare wlroots and names outputs after XWayland. Shots are downscaled to a 1568px long edge.
+- `complete` is the single chokepoint (typed chat and the capture task alike). While on, it requires
+  an Anthropic Messages template (URL path `…/v1/messages`) with an `{{IMAGE}}` slot, else
+  `ToolsUnsupported`; attaches the current shot to the user turn with a
+  `[screenshot of <monitor>, taken Ns ago]` caption; and offers the `screenshot` tool. Off, nothing
+  changes. History stays text-only.
+- The tool loop (`provider::stream_custom`) rebuilds each reply (`stream::AnthropicReply`), runs every
+  `tool_use` through `screenshots::take` (a capture failure is an `is_error` result, so the model sees
+  it), appends the assistant turn and the `tool_result`s, and asks again: at most 5 tool rounds, then
+  `ToolLoop`. Any protocol violation is `Protocol`, never skipped. Text of all rounds streams.
+- A user-taken shot then asks `SCREENSHOT_PROMPT` (`useScreenshots`): during a capture through
+  `system_audio_control {kind: "prompt"}` (the transcripts' turn queue), otherwise as a typed turn.
+  The button, `--action screenshot` and the dashboard all go through that one `take`.
 
 ## Overlay input region
 

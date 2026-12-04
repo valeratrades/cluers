@@ -8,6 +8,7 @@ from selenium.common.exceptions import WebDriverException
 
 E = "/home/v/s/other/cluers/tmp/e2e"
 R = E + "/run"
+LOG = R + "/home/.local/state/pluely/pluely.log"  # the app's own log (src-tauri/src/logging.rs)
 FIX = "/home/v/s/other/cluers/src-tauri/tests/fixtures/vad/pauses_48000.wav"
 MOCK = "http://127.0.0.1:18765"
 SYS, MIC_SINK, MIC_SRC = "cluers_e2e_sys", "cluers_e2e_mic", "cluers_e2e_micsrc"
@@ -75,7 +76,7 @@ def shot(name):
 
 opts = ArgOptions()
 opts.set_capability("browserName", "wry")
-opts.set_capability("tauri:options", {"application": R + "/pluely"})
+opts.set_capability("tauri:options", {"application": R + "/pluely", "args": ["--screenshots", "HEADLESS-1"] if "screenshot" in sys.argv else []})
 d = webdriver.Remote("http://127.0.0.1:14444", options=opts)
 d.implicitly_wait(0)
 
@@ -133,6 +134,7 @@ def assert_no_real_mic():
 
 
 AI_CURL = f"""curl {MOCK}/v1/chat/completions -H "Content-Type: application/json" -d '{{"model": "mock", "messages": [{{"role": "system", "content": "{{{{SYSTEM_PROMPT}}}}"}}, {{"role": "user", "content": "{{{{TEXT}}}}"}}]}}'"""
+CLAUDE_CURL = f"""curl {MOCK}/v1/messages -H "Content-Type: application/json" -d '{{"model": "mock", "system": "{{{{SYSTEM_PROMPT}}}}", "messages": [{{"role": "user", "content": [{{"type": "text", "text": "{{{{TEXT}}}}"}}, {{"type": "image", "source": {{"type": "base64", "media_type": "{{{{IMAGE_MIME}}}}", "data": "{{{{IMAGE}}}}"}}}}]}}], "max_tokens": 64}}'"""
 STT_CURL = f"""curl -X POST {MOCK}/stt -F "file={{{{AUDIO}}}}" -F "model=mock" """
 
 
@@ -147,7 +149,10 @@ def setup():
     assert any(x["id"] == SYS for x in outs["ok"]), "sys sink not listed"
     seed = {
         "pluely_api_enabled": "false",
-        "curl_custom_ai_providers": [{"id": "custom-e2e-ai", "curl": AI_CURL, "responseContentPath": "choices[0].message.content", "streaming": True, "isCustom": True}],
+        "curl_custom_ai_providers": [
+            {"id": "custom-e2e-ai", "curl": AI_CURL, "responseContentPath": "choices[0].message.content", "streaming": True, "isCustom": True},
+            {"id": "custom-e2e-claude", "curl": CLAUDE_CURL, "responseContentPath": "content[0].text", "streaming": True, "isCustom": True},
+        ],
         "curl_custom_speech_providers": [{"id": "custom-e2e-stt", "curl": STT_CURL, "responseContentPath": "text", "streaming": False, "isCustom": True}],
         "curl_selected_ai_provider": {"provider": "custom-e2e-ai", "variables": {}},
         "curl_selected_stt_provider": {"provider": "custom-e2e-stt", "variables": {}},
@@ -332,11 +337,11 @@ def ptt_during_vad():
     time.sleep(2)
     n0 = len(mock())
     before = source_outputs()
-    log0 = open(R + "/app.log").read().count("push-to-talk ignored: a capture is running")
+    log0 = open(LOG).read().count("push-to-talk ignored: a capture is running")
     action("audio_recording")
     time.sleep(2)
     after = source_outputs()
-    log1 = open(R + "/app.log").read().count("push-to-talk ignored: a capture is running")
+    log1 = open(LOG).read().count("push-to-talk ignored: a capture is running")
     say("streams before", before, "after", after, "log lines", log0, "->", log1, "recorder", bool(btn("Send to AI")))
     shot("ptt-during-vad")
     assert not btn("Send to AI"), "recorder opened during capture"
@@ -464,14 +469,97 @@ def ptt_focus():
     assert not bad, f"failed items: {bad}"
 
 
+SHOT_ON, SHOT_OFF = "Take screenshot (screenshots on)", "Take screenshot (screenshots off)"
+
+
+def select_ai(provider):
+    d.execute_script("localStorage.setItem('curl_selected_ai_provider', arguments[0])", json.dumps({"provider": provider, "variables": {}}))
+    for h in d.window_handles:
+        d.switch_to.window(h)
+        d.refresh()
+    main_window()
+    wait(lambda: btn("Toggle voice input"), 20, "overlay after provider switch")
+    time.sleep(1)
+
+
+def images(msg):
+    c = msg["content"]
+    if isinstance(c, str):
+        return []
+    return [p["dims"] for p in c if p.get("type") == "image"] + [x for p in c if p.get("type") == "tool_result" for x in images(p)]
+
+
+def assert_tool_round(reqs):
+    """First request: the current shot in the user turn and the tool offered; second: tool_use answered by a tool_result image."""
+    first, second = reqs[0], reqs[1]
+    say("request 1", json.dumps(first)[:600])
+    say("request 2", json.dumps(second)[:900])
+    assert first["tools"] == ["screenshot"], first["tools"]
+    (dims,) = images(first["messages"][-1])
+    assert max(dims) <= 1568, f"not downscaled: {dims}"
+    asst, result = second["messages"][-2], second["messages"][-1]
+    assert asst["role"] == "assistant" and any(p["type"] == "tool_use" and p["name"] == "screenshot" for p in asst["content"]), asst
+    assert asst["content"][0] == {"type": "thinking", "thinking": "need to see", "signature": f"sig{first['n']}"}, asst
+    (tr,) = [p for p in result["content"] if p["type"] == "tool_result"]
+    assert tr["tool_use_id"] == f"toolu_{first['n']}" and images(result), result
+
+
+def screenshot():
+    """Launched with --screenshots HEADLESS-1: on, no shot yet. Button and shortcut take one; the model takes one through the tool; delete turns it off."""
+    wait(lambda: btn(SHOT_ON), 10, "screenshots on at startup")
+    provider_err = lambda: "cannot take screenshots" in d.page_source  # the error icon's title
+    wait(provider_err, 10, "provider check error for the OpenAI-dialect provider")
+    shot("screenshot-wrong-provider")
+    select_ai("custom-e2e-claude")
+    wait(lambda: not provider_err(), 5, "provider error gone after switching to the Anthropic template")
+
+    n0 = len(mock())
+    click(SHOT_ON)
+    reqs = wait(lambda: (r := kinds("messages", n0)) and len(r) >= 2 and r, 20, "tool round")
+    assert_tool_round(reqs)
+    wait(lambda: page_has(f"ANSWER{reqs[1]['n']}"), 15, "answer rendered")
+    wait(lambda: btn("Screenshot preview"), 5, "thumbnail")
+    shot("screenshot-answer")
+    d.find_element(By.TAG_NAME, "body").send_keys(Keys.ESCAPE)
+    time.sleep(1)
+
+    click("Screenshot preview")
+    click_text("Delete")
+    wait(lambda: btn(SHOT_OFF), 5, "off after delete")
+    assert not btn("Screenshot preview"), "thumbnail left after delete"
+    n1 = len(mock())
+    inp = d.find_element(By.XPATH, "//input[@placeholder='Ask me anything...']")
+    inp.send_keys("no screenshot please", Keys.ENTER)
+    (req,) = wait(lambda: kinds("messages", n1), 15, "plain ask")
+    assert not req["tools"] and not images(req["messages"][-1]), req
+    wait(lambda: page_has(f"ANSWER{req['n']}"), 15, "plain answer rendered")
+    d.find_element(By.TAG_NAME, "body").send_keys(Keys.ESCAPE)
+    time.sleep(1)
+
+    subprocess.run([R + "/pluely", "--screenshots", "HEADLESS-1"], check=True, timeout=20)
+    wait(lambda: btn(SHOT_ON), 10, "on after forwarded --screenshots")
+    open_capture()
+    click_text("Auto-detect")
+    time.sleep(1)
+    n2 = len(mock())
+    action("screenshot")
+    reqs = wait(lambda: (r := kinds("messages", n2)) and len(r) >= 2 and r, 20, "tool round during capture")
+    assert_tool_round(reqs)
+    wait(lambda: page_has(f"ANSWER{reqs[1]['n']}"), 15, "capture answer rendered")
+    shot("screenshot-capture")
+    stop_capture()
+    assert ipc("delete_screenshot") == {"ok": None}
+    select_ai("custom-e2e-ai")
+
+
 def nokeyring():
     """Run with NO_KEYRING=1 (no Secret Service on the bus): keyless templates must still work."""
     typed_chat()
     ptt_once("send")
-    assert "keyring" not in open(R + "/app.log").read(), "app touched the keychain"
+    assert "keyring" not in open(LOG).read(), "app touched the keychain"
 
 
-SCEN = {"typed": typed_chat, "ptt": ptt, "ptt_empty": ptt_empty, "continuous": continuous, "quick": quick, "vad": vad, "ptt_during_vad": ptt_during_vad, "ptt_focus": ptt_focus, "nokeyring": nokeyring}
+SCEN = {"typed": typed_chat, "ptt": ptt, "ptt_empty": ptt_empty, "continuous": continuous, "quick": quick, "vad": vad, "ptt_during_vad": ptt_during_vad, "ptt_focus": ptt_focus, "nokeyring": nokeyring, "screenshot": screenshot}
 results = {}
 try:
     setup()

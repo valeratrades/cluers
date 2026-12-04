@@ -16,7 +16,7 @@ pub struct StreamOutcome {
 pub async fn stream_sse(
     response: reqwest::Response,
     on_delta: &mut impl FnMut(String) -> Result<(), LlmError>,
-    extract_delta: impl Fn(&serde_json::Value) -> Option<String>,
+    mut extract_delta: impl FnMut(&serde_json::Value) -> Result<Option<String>, LlmError>,
 ) -> Result<StreamOutcome, LlmError> {
     let mut full_response = String::new();
     let mut usage: Option<serde_json::Value> = None;
@@ -32,7 +32,7 @@ pub async fn stream_sse(
                 &buf[start..start + i],
                 &mut data,
                 on_delta,
-                &extract_delta,
+                &mut extract_delta,
                 &mut full_response,
                 &mut usage,
             )?;
@@ -45,13 +45,13 @@ pub async fn stream_sse(
             &buf,
             &mut data,
             on_delta,
-            &extract_delta,
+            &mut extract_delta,
             &mut full_response,
             &mut usage,
         )?;
     }
     if let Some(d) = data {
-        dispatch(&d, on_delta, &extract_delta, &mut full_response, &mut usage)?;
+        dispatch(&d, on_delta, &mut extract_delta, &mut full_response, &mut usage)?;
     }
 
     Ok(StreamOutcome {
@@ -64,7 +64,7 @@ fn process_line(
     line: &[u8],
     data: &mut Option<Vec<u8>>,
     on_delta: &mut impl FnMut(String) -> Result<(), LlmError>,
-    extract_delta: &impl Fn(&serde_json::Value) -> Option<String>,
+    extract_delta: &mut impl FnMut(&serde_json::Value) -> Result<Option<String>, LlmError>,
     full_response: &mut String,
     usage: &mut Option<serde_json::Value>,
 ) -> Result<(), LlmError> {
@@ -89,7 +89,7 @@ fn process_line(
 fn dispatch(
     payload: &[u8],
     on_delta: &mut impl FnMut(String) -> Result<(), LlmError>,
-    extract_delta: &impl Fn(&serde_json::Value) -> Option<String>,
+    extract_delta: &mut impl FnMut(&serde_json::Value) -> Result<Option<String>, LlmError>,
     full_response: &mut String,
     usage: &mut Option<serde_json::Value>,
 ) -> Result<(), LlmError> {
@@ -103,7 +103,7 @@ fn dispatch(
             *usage = Some(u.clone());
         }
     }
-    if let Some(delta) = extract_delta(&parsed) {
+    if let Some(delta) = extract_delta(&parsed)? {
         if !delta.is_empty() {
             full_response.push_str(&delta);
             on_delta(delta)?;
@@ -168,6 +168,115 @@ pub fn extract_streaming_delta(
     None
 }
 
+/// One Anthropic Messages reply, rebuilt from its SSE events (or its JSON body) so it can be sent back as an
+/// `assistant` turn. Every protocol violation is an error: a tool loop on a half-understood reply would act on garbage.
+#[derive(Default)]
+pub struct AnthropicReply {
+    pub content: Vec<serde_json::Value>,
+    pub stop_reason: Option<String>,
+    partial_json: Vec<String>,
+}
+
+fn protocol(msg: impl std::fmt::Display) -> LlmError {
+    LlmError::Protocol(msg.to_string())
+}
+
+fn check_block(block: &serde_json::Value) -> Result<(), LlmError> {
+    match block["type"].as_str() {
+        Some("text") if block["text"].is_string() => Ok(()),
+        Some("thinking") if block["thinking"].is_string() && block["signature"].is_string() => Ok(()),
+        Some("redacted_thinking") if block["data"].is_string() => Ok(()),
+        Some("tool_use") if block["id"].is_string() && block["name"].is_string() => Ok(()),
+        _ => Err(protocol(format!("unsupported content block {block}"))),
+    }
+}
+
+impl AnthropicReply {
+    pub fn from_message(json: &serde_json::Value) -> Result<Self, LlmError> {
+        let content = json["content"]
+            .as_array()
+            .ok_or_else(|| protocol(format!("message without content: {json}")))?
+            .clone();
+        for block in &content {
+            check_block(block)?;
+        }
+        let stop_reason = json["stop_reason"].as_str().map(String::from);
+        Ok(Self { content, stop_reason, partial_json: Vec::new() })
+    }
+
+    pub fn text(&self) -> String {
+        self.content
+            .iter()
+            .filter(|b| b["type"] == "text")
+            .map(|b| b["text"].as_str().expect("checked by check_block"))
+            .collect()
+    }
+
+    /// One SSE event; returns its text delta.
+    pub fn on_event(&mut self, ev: &serde_json::Value) -> Result<Option<String>, LlmError> {
+        let block = |reply: &mut Self| -> Result<usize, LlmError> {
+            let i = ev["index"].as_u64().ok_or_else(|| protocol(format!("event without index: {ev}")))? as usize;
+            match i < reply.content.len() {
+                true => Ok(i),
+                false => Err(protocol(format!("event for unknown block {i}: {ev}"))),
+            }
+        };
+        match ev["type"].as_str() {
+            Some("message_start" | "ping" | "message_stop") => {}
+            Some("content_block_start") => {
+                let b = ev["content_block"].clone();
+                check_block(&b)?;
+                if ev["index"].as_u64() != Some(self.content.len() as u64) {
+                    return Err(protocol(format!("block out of order: {ev}")));
+                }
+                self.content.push(b);
+                self.partial_json.push(String::new());
+            }
+            Some("content_block_delta") => {
+                let i = block(self)?;
+                let d = &ev["delta"];
+                // (block type, delta field, block field); thinking goes back to the API unmodified, so it is kept whole
+                let (kind, field, into) = match d["type"].as_str() {
+                    Some("text_delta") => ("text", "text", Some("text")),
+                    Some("thinking_delta") => ("thinking", "thinking", Some("thinking")),
+                    Some("signature_delta") => ("thinking", "signature", Some("signature")),
+                    Some("input_json_delta") => ("tool_use", "partial_json", None),
+                    _ => return Err(protocol(format!("unsupported delta: {ev}"))),
+                };
+                let piece = d[field].as_str().ok_or_else(|| protocol(format!("delta without {field}: {ev}")))?;
+                if self.content[i]["type"] != kind {
+                    return Err(protocol(format!("delta for a {} block: {ev}", self.content[i]["type"])));
+                }
+                match into {
+                    None => self.partial_json[i].push_str(piece),
+                    Some(key) => {
+                        let mut s = self.content[i][key].as_str().expect("checked by check_block").to_string();
+                        s.push_str(piece);
+                        self.content[i][key] = s.into();
+                    }
+                }
+                if kind == "text" {
+                    return Ok(Some(piece.to_string()));
+                }
+            }
+            Some("content_block_stop") => {
+                let i = block(self)?;
+                if self.content[i]["type"] == "tool_use" && !self.partial_json[i].is_empty() {
+                    self.content[i]["input"] = serde_json::from_str(&self.partial_json[i])?;
+                }
+            }
+            Some("message_delta") => {
+                if let Some(r) = ev["delta"]["stop_reason"].as_str() {
+                    self.stop_reason = Some(r.to_string());
+                }
+            }
+            Some("error") => return Err(protocol(format!("stream error: {}", ev["error"]))),
+            _ => return Err(protocol(format!("unknown event {ev}"))),
+        }
+        Ok(None)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,7 +293,7 @@ mod tests {
                 events.push(d);
                 Ok(())
             },
-            |v| extract_by_path(v, "choices[0].delta.content"),
+            |v| Ok(extract_by_path(v, "choices[0].delta.content")),
         )
         .await;
         outcome.map(|o| (o, events))
@@ -235,6 +344,71 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(o.usage, Some(serde_json::json!({"total_tokens": 3})));
+    }
+
+    fn anthropic(events: &[serde_json::Value]) -> Result<(AnthropicReply, String), LlmError> {
+        let mut reply = AnthropicReply::default();
+        let mut text = String::new();
+        for ev in events {
+            text.extend(reply.on_event(ev)?);
+        }
+        Ok((reply, text))
+    }
+
+    #[test]
+    fn anthropic_tool_use_rebuilt() {
+        use serde_json::json;
+        let (reply, text) = anthropic(&[
+            json!({"type": "message_start", "message": {}}),
+            json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": ""}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hmm"}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}}),
+            json!({"type": "content_block_stop", "index": 0}),
+            json!({"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}}),
+            json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "Let me "}}),
+            json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "look."}}),
+            json!({"type": "content_block_stop", "index": 1}),
+            json!({"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "id": "t1", "name": "screenshot", "input": {}}}),
+            json!({"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "{\"a\":"}}),
+            json!({"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "1}"}}),
+            json!({"type": "content_block_stop", "index": 2}),
+            json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}}),
+            json!({"type": "message_stop"}),
+        ])
+        .unwrap();
+        assert_eq!(text, "Let me look.");
+        assert_eq!(reply.stop_reason.as_deref(), Some("tool_use"));
+        assert_eq!(
+            reply.content,
+            vec![
+                json!({"type": "thinking", "thinking": "hmm", "signature": "sig"}),
+                json!({"type": "text", "text": "Let me look."}),
+                json!({"type": "tool_use", "id": "t1", "name": "screenshot", "input": {"a": 1}}),
+            ]
+        );
+    }
+
+    #[test]
+    fn anthropic_violations_error() {
+        use serde_json::json;
+        let start = |b| json!({"type": "content_block_start", "index": 0, "content_block": b});
+        let cases = [
+            vec![start(json!({"type": "tool_use", "name": "screenshot", "input": {}}))],
+            vec![start(json!({"type": "thinking", "thinking": ""}))], // no signature
+            vec![start(json!({"type": "server_tool_use", "id": "s", "name": "web_search"}))],
+            vec![json!({"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}})],
+            vec![json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "x"}})],
+            vec![
+                start(json!({"type": "text", "text": ""})),
+                json!({"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": "{}"}}),
+            ],
+            vec![json!({"type": "error", "error": {"type": "overloaded_error"}})],
+            vec![json!({"type": "surprise"})],
+        ];
+        for events in cases {
+            assert!(matches!(anthropic(&events), Err(LlmError::Protocol(_))), "{events:?}");
+        }
+        assert!(AnthropicReply::from_message(&json!({"content": [{"type": "tool_use", "name": "x"}]})).is_err());
     }
 
     #[tokio::test]

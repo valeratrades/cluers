@@ -61,6 +61,8 @@
           ] ++ gstPlugins; # WebKit media pipeline needs appsink/appsrc/autoaudiosink
 
           systemDeps = lib.optionals pkgs.stdenv.hostPlatform.isLinux linuxDeps;
+          # Wayland screenshots (src-tauri/src/screenshots.rs)
+          runtimeBins = lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.grim ];
 
           # the server the `whisper-local` STT provider (src/config/stt.constants.ts) points at, alive while the app is
           whisperServer = ''
@@ -80,7 +82,7 @@
 
           dev = pkgs.writeShellApplication {
             name = "pluely-dev";
-            runtimeInputs = [ rust pkgs.nodejs_22 pkgs.pkg-config pkgs.openssl ] ++ systemDeps ++ whisperInputs;
+            runtimeInputs = [ rust pkgs.nodejs_22 pkgs.pkg-config pkgs.openssl ] ++ systemDeps ++ whisperInputs ++ runtimeBins;
             text = ''
               export LD_LIBRARY_PATH="${lib.makeLibraryPath systemDeps}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
               export RUST_BACKTRACE=1
@@ -93,7 +95,7 @@
 
           run = pkgs.writeShellApplication {
             name = "pluely-run";
-            runtimeInputs = whisperInputs;
+            runtimeInputs = whisperInputs ++ runtimeBins;
             text = ''
               ${whisperServer}
               ${self'.packages.default}/bin/${pname} "$@"
@@ -133,7 +135,7 @@
             npmFlags = [ "--legacy-peer-deps" ];
             cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
               src = ./src-tauri;
-              hash = "sha256-hyrE5i2AHJ3g402F4/bGG1vGUC85AXMsoG/Jb0Olh2Q=";
+              hash = "sha256-GJyLTzjDZ8gQ25yqjxIoHiu2VpXL8fNAlKOAxbeGFGA=";
             };
 
             nativeBuildInputs = [
@@ -165,7 +167,7 @@
               pkgs.openssl
               pkgs.espeak-ng # VAD fixture generator (src-tauri/tests/fixtures/vad/gen.sh)
               pkgs.sox
-            ] ++ systemDeps ++ combined.enabledPackages;
+            ] ++ systemDeps ++ runtimeBins ++ combined.enabledPackages;
 
             env = {
               RUST_BACKTRACE = 1;

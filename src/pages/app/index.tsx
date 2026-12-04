@@ -1,11 +1,18 @@
-import { Card, Updater, DragButton, CustomCursor, Button } from "@/components";
+import {
+  Card,
+  Updater,
+  DragButton,
+  CustomCursor,
+  Button,
+  ScreenshotControl,
+} from "@/components";
 import {
   SystemAudio,
   Completion,
   AudioVisualizer,
   StatusIndicator,
 } from "./components";
-import { useApp } from "@/hooks";
+import { useApp, useWindowResize } from "@/hooks";
 import { useApp as useAppContext } from "@/contexts";
 import { AlertCircle, SparklesIcon } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
@@ -14,7 +21,8 @@ import { ErrorLayout } from "@/layouts";
 import { getPlatform } from "@/lib";
 
 const App = () => {
-  const { isHidden, systemAudio, shortcutError } = useApp();
+  const { isHidden, systemAudio, shortcutError, screenshots } = useApp();
+  const { resizeWindow } = useWindowResize();
   const { customizable } = useAppContext();
   const platform = getPlatform();
 
@@ -43,6 +51,7 @@ const App = () => {
       >
         <Card data-input-region className="w-full flex flex-row items-center gap-2 p-2">
           <SystemAudio {...systemAudio} />
+          <ScreenshotControl {...screenshots} onPopover={resizeWindow} />
           {systemAudio?.capturing ? (
             <div className="flex flex-row items-center gap-2 justify-between w-full">
               <div className="flex flex-1 items-center gap-2">
