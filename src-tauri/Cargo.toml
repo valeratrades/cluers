@@ -4,7 +4,7 @@ version = "0.1.15"
 description = "The Open Source Alternative to Cluely - A lightning-fast, privacy-first AI assistant that works seamlessly during meetings, interviews, and conversations without anyone knowing."
 authors = ["Srikanth Nani <mail@srikanthnani.com>"]
 license = "GPL-3.0"
-repository = "https://github.com/iamsrikanthnani/pluely"
+repository = "https://github.com/valeratrades/cluers"
 homepage = "https://github.com/iamsrikanthnani/pluely"
 documentation = "https://github.com/iamsrikanthnani/pluely/wiki"
 readme = "../README.md"
@@ -72,3 +72,11 @@ tauri-plugin-single-instance = "2"
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-autostart = "2.5.0"
+
+[lints.clippy]
+if_not_else = "warn"
+integer_division = "warn"
+
+[lints.rust]
+stable_features = "allow"
+unused_features = "allow"

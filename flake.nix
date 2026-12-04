@@ -4,22 +4,22 @@
   };
 
   outputs = inputs@{ self, v_flakes, ... }:
-    let inherit (v_flakes) nixpkgs rust-overlay; in
+    let inherit (v_flakes) nixpkgs; in
     v_flakes.flake-parts.lib.mkFlake { inherit inputs; } {
       systems = nixpkgs.lib.systems.flakeExposed;
 
       perSystem = { config, self', inputs', system, ... }:
         let
-          pkgs = import nixpkgs {
-            inherit system;
-            overlays = [ (import rust-overlay) ];
-          };
+          pkgs = import nixpkgs { inherit system; };
           inherit (pkgs) lib;
           pname = "pluely";
           version = "0.1.15";
 
-          rust = pkgs.rust-bin.stable.latest.default.override {
-            extensions = [ "rust-src" "rust-analyzer" ];
+          rust = v_flakes.rs.default_nightly system;
+          rs = v_flakes.rs {
+            inherit pkgs rust;
+            cargoRoot = "src-tauri";
+            build.enable = false; # src-tauri/build.rs is tauri's
           };
 
           files = v_flakes.files;
@@ -32,6 +32,7 @@
           combined = v_flakes.utils.combine {
             inherit rust;
             modules = [
+              rs
               github
               { shellHook = v_flakes.utils.mkShellHook ''
                   cp -f ${(files.gitattributes) { inherit pkgs; lfs = false; }} ./.gitattributes
