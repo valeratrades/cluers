@@ -26,6 +26,9 @@ pub enum DbError {
 
     #[error("attached_files JSON: {0}")]
     AttachedFilesJson(#[from] serde_json::Error),
+
+    #[error("setting {0}: {1}")]
+    Setting(&'static str, serde_json::Error),
 }
 
 impl Serialize for DbError {
@@ -54,6 +57,11 @@ impl Db {
         Ok(Self {
             inner: Arc::new(Mutex::new(conn)),
         })
+    }
+
+/// For sync callers (settings writes on the main thread); keep `f` to a few row ops.
+    pub(crate) fn blocking<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T, DbError>) -> Result<T, DbError> {
+        f(&mut self.inner.lock().expect("db mutex poisoned"))
     }
 
     /// Run `f` against the single connection inside `spawn_blocking` so the

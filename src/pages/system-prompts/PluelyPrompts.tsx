@@ -16,7 +16,6 @@ import {
 } from "lucide-react";
 import { useApp } from "@/contexts";
 import { safeLocalStorage, pluelySelectedModelSet } from "@/lib";
-import { STORAGE_KEYS } from "@/config";
 import moment from "moment";
 
 interface PluelyPrompt {
@@ -45,11 +44,7 @@ interface Model {
 const SELECTED_PLUELY_PROMPT_STORAGE_KEY = "selected_pluely_prompt";
 
 export const PluelyPrompts = () => {
-  const {
-    setSystemPrompt,
-    setSupportsImages,
-    pluelyApiEnabled,
-  } = useApp();
+  const { settings, setSetting } = useApp();
   const [prompts, setPrompts] = useState<PluelyPrompt[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -80,31 +75,10 @@ export const PluelyPrompts = () => {
     }
   }, []);
 
-  // Watch for changes in user's selected prompt and clear Pluely selection if needed
+  // one of the user's own prompts was selected
   useEffect(() => {
-    const checkUserPromptSelection = () => {
-      const userSelectedPromptId = safeLocalStorage.getItem(
-        STORAGE_KEYS.SELECTED_SYSTEM_PROMPT_ID
-      );
-      // If user has selected one of their own prompts, clear Pluely prompt selection
-      if (userSelectedPromptId) {
-        setSelectedPluelyPrompt(null);
-      }
-    };
-
-    // Check on mount
-    checkUserPromptSelection();
-
-    // Listen for storage changes
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEYS.SELECTED_SYSTEM_PROMPT_ID) {
-        checkUserPromptSelection();
-      }
-    };
-
-    window.addEventListener("storage", handleStorageChange);
-    return () => window.removeEventListener("storage", handleStorageChange);
-  }, []);
+    if (settings.systemPrompt.savedId !== null) setSelectedPluelyPrompt(null);
+  }, [settings.systemPrompt.savedId]);
 
   const fetchPluelyPrompts = async () => {
     setIsLoading(true);
@@ -136,16 +110,11 @@ export const PluelyPrompts = () => {
 
   const handleSelectPluelyPrompt = async (prompt: PluelyPrompt) => {
     try {
-      // Set the system prompt
-      setSystemPrompt(prompt.prompt);
+      await setSetting({
+        key: "systemPrompt",
+        value: { text: prompt.prompt, savedId: null },
+      });
       setSelectedPluelyPrompt(prompt);
-
-      // Clear the user's selected prompt ID from local storage
-      // This ensures the user prompt cards don't show as selected
-      safeLocalStorage.removeItem(STORAGE_KEYS.SELECTED_SYSTEM_PROMPT_ID);
-
-      // Save the system prompt to local storage
-      safeLocalStorage.setItem(STORAGE_KEYS.SYSTEM_PROMPT, prompt.prompt);
 
       // Save the selected Pluely prompt to local storage for persistence
       safeLocalStorage.setItem(
@@ -160,10 +129,10 @@ export const PluelyPrompts = () => {
 
       if (matchingModel) {
         // Update supportsImages based on model modality
-        if (pluelyApiEnabled) {
+        if (settings.pluelyApiEnabled) {
           const hasImageSupport =
             matchingModel.modality?.includes("image") ?? false;
-          setSupportsImages(hasImageSupport);
+          await setSetting({ key: "supportsImages", value: hasImageSupport });
         }
 
         await pluelySelectedModelSet(matchingModel);

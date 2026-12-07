@@ -100,20 +100,19 @@ pub(crate) struct Capture {
 
 #[tauri::command]
 #[tracing::instrument(skip_all, fields(
-    vad = vad_config.enabled,
-    device = ?device_id,
-    mic = ?mic_device_id,
     stt = %session.config.stt.id,
     ai = %session.config.ai.id,
 ), err)]
 pub async fn start_system_audio_capture(
     app: AppHandle,
-    vad_config: VadConfig,
-    device_id: Option<String>,
-    mic_device_id: Option<String>,
     session: Session,
     events: Channel<TurnEvent>,
 ) -> Result<(), String> {
+    let settings = crate::settings::get(&app);
+    let vad_config = settings.vad;
+    let device_id = settings.audio_devices.output.map(|d| d.id);
+    let mic_device_id = settings.audio_devices.input.map(|d| d.id);
+    tracing::info!(vad = vad_config.enabled, device = ?device_id, mic = ?mic_device_id, "capture settings");
     let state = app.state::<crate::AudioState>();
     let app_clone = app.clone();
     state
@@ -702,11 +701,8 @@ pub async fn request_system_audio_access(app: AppHandle) -> Result<(), String> {
 /// audio device).
 #[tauri::command]
 #[tracing::instrument(skip_all, err)]
-pub async fn calibrate_vad_thresholds(
-    app: AppHandle,
-    duration_secs: u64,
-    device_id: Option<String>,
-) -> Result<VadCalibration, String> {
+pub async fn calibrate_vad_thresholds(app: AppHandle, duration_secs: u64) -> Result<VadCalibration, String> {
+    let device_id = crate::settings::get(&app).audio_devices.output.map(|d| d.id);
     if !(1..=10).contains(&duration_secs) {
         return Err("duration_secs must be between 1 and 10".to_string());
     }
@@ -785,19 +781,6 @@ pub async fn calibrate_vad_thresholds(
         peak_threshold,
         noise_gate_threshold,
     })
-}
-
-#[tauri::command]
-pub async fn update_vad_config(app: AppHandle, config: VadConfig) -> Result<(), String> {
-    config.validate()?;
-    app.state::<crate::AudioState>().vad.send_replace(config);
-    Ok(())
-}
-
-/// The single source of VAD defaults.
-#[tauri::command]
-pub fn default_vad_config() -> VadConfig {
-    VadConfig::default()
 }
 
 #[tauri::command]

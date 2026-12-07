@@ -8,7 +8,7 @@ import {
 } from "@/components";
 import { useApp } from "@/contexts";
 import { getPlatform } from "@/lib";
-import { CursorType } from "@/lib/storage";
+import { CursorType } from "@/types";
 import { MousePointer, MousePointer2, Pointer, TextCursor } from "lucide-react";
 
 interface CursorSelectionProps {
@@ -16,7 +16,7 @@ interface CursorSelectionProps {
 }
 
 export const CursorSelection = ({ className }: CursorSelectionProps) => {
-  const { customizable, setCursorType } = useApp();
+  const { cursorType, setCursorType } = useApp();
   const platform = getPlatform();
 
   return (
@@ -27,7 +27,7 @@ export const CursorSelection = ({ className }: CursorSelectionProps) => {
         isMainTitle
         rightSlot={
           <Select
-            value={customizable.cursor.type}
+            value={cursorType}
             onValueChange={(value) => setCursorType(value as CursorType)}
           >
             <SelectTrigger>

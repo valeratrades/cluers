@@ -43,10 +43,9 @@ impl PushToTalk {
 
 /// `Ok(None)`: discarded. `Ok(Some(""))`: the provider heard no speech.
 #[tauri::command]
-#[tracing::instrument(skip_all, fields(device = ?device_id, stt = %stt.id), err)]
+#[tracing::instrument(skip_all, fields(stt = %stt.id), err)]
 pub async fn record_push_to_talk(
     app: AppHandle,
-    device_id: Option<String>,
     stt: ProviderInput,
     events: Channel<PttEvent>,
 ) -> Result<Option<String>, String> {
@@ -57,6 +56,7 @@ pub async fn record_push_to_talk(
             .map_err(|e| format!("Push-to-talk channel closed: {e}"))
     };
     send(PttEvent::Started)?; // finish is accepted from here on
+    let device_id = crate::settings::get(&app).audio_devices.input.map(|d| d.id);
     let mut mic = SpeakerInput::microphone(device_id)
         .map_err(|e| format!("Failed to access microphone: {e:#}"))?
         .stream();

@@ -24,7 +24,8 @@ import {
   AlertTriangleIcon,
   CheckCircle2Icon,
 } from "lucide-react";
-import { VadConfig, VadCalibration } from "@/hooks/useSystemAudio";
+import { VadCalibration } from "@/hooks/useSystemAudio";
+import { VadConfig } from "@/types";
 import {
   PROMPT_TEMPLATES,
   getPromptTemplateById,

@@ -7,7 +7,6 @@ import {
 } from "@/hooks";
 import { useScreenshots } from "./useCompletionCore";
 import { listen } from "@tauri-apps/api/event";
-import { getShortcutsConfig } from "@/lib/storage";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatform } from "@/lib";
 import { jsLog } from "@/lib/log";
@@ -34,15 +33,11 @@ export const useApp = () => {
     [globalShortcuts, screenshots.take]
   );
 
+  // registered by Rust at startup (or by the settings import); a failure is shown here
   useEffect(() => {
-    (async () => {
-      try {
-        await invoke("update_shortcuts", { config: getShortcutsConfig() });
-      } catch (error) {
-        setShortcutError(`${error}`);
-        void jsLog("error", "shortcut init failed:", error);
-      }
-    })();
+    invoke<string | null>("shortcut_error").then(setShortcutError, (e) =>
+      setShortcutError(`${e}`)
+    );
   }, []);
 
   // the window is larger than what it paints; clicks on its transparent rest must reach the app below

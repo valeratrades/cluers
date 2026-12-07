@@ -35,7 +35,7 @@ import {
 
 const View = () => {
   const { conversationId } = useParams();
-  const { supportsImages } = useApp();
+  const { supportsImages } = useApp().settings;
   const navigate = useNavigate();
   const [messages, setMessages] = useState<ChatConversation | null>(null);
 

@@ -8,11 +8,12 @@ import {
 import { useApp } from "@/contexts";
 import {
   appendTurn,
-  getResponseSettings,
+  safeLocalStorage,
   buildEnhancedSystemPrompt,
   resolveProviderInput,
 } from "@/lib";
 import type { AttachedFile, ChatConversation, ChatMessage } from "@/types";
+import { STORAGE_KEYS } from "@/config";
 import { useScreenshots, useStream } from "./useCompletionCore";
 
 interface ChatCompletionState {
@@ -29,7 +30,7 @@ export const useChatCompletion = (
   const {
     selectedAIProvider,
     allAiProviders,
-    systemPrompt,
+    settings,
     attachedFiles,
     removeAttachedFile,
     clearAttachedFiles,
@@ -52,7 +53,7 @@ export const useChatCompletion = (
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = () => {
-    if (getResponseSettings().autoScroll) {
+    if (safeLocalStorage.getItem(STORAGE_KEYS.AUTO_SCROLL) !== "false") {
       messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }
   };
@@ -93,7 +94,7 @@ export const useChatCompletion = (
           {
             provider: await resolveProviderInput(selectedAIProvider, allAiProviders),
             message,
-            systemPrompt: buildEnhancedSystemPrompt(systemPrompt || undefined),
+            systemPrompt: buildEnhancedSystemPrompt(settings.systemPrompt.text, settings),
             history: messages.messages.map(({ role, content }) => ({ role, content })),
             attachedFiles: files,
           },
@@ -139,7 +140,7 @@ export const useChatCompletion = (
         }));
       }
     },
-    [messages, setMessages, stream.run, selectedAIProvider, allAiProviders, systemPrompt, conversationId]
+    [messages, setMessages, stream.run, selectedAIProvider, allAiProviders, settings, conversationId]
   );
 
   const submit = useCallback(

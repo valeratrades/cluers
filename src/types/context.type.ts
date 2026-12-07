@@ -1,10 +1,10 @@
 import { ChangeEvent, ClipboardEvent, Dispatch, SetStateAction } from "react";
 import { AttachedFile, TYPE_PROVIDER } from "@/types";
-import { CursorType, CustomizableState } from "@/lib/storage";
+import { CursorType, SettingChange, Settings } from "./settings";
 
 export type IContextType = {
-  systemPrompt: string;
-  setSystemPrompt: Dispatch<SetStateAction<string>>;
+  settings: Settings;
+  setSetting: (change: SettingChange) => Promise<void>;
   allAiProviders: TYPE_PROVIDER[];
   customAiProviders: TYPE_PROVIDER[];
   selectedAIProvider: {
@@ -31,29 +31,12 @@ export type IContextType = {
     provider: string;
     variables: Record<string, string>;
   }) => void;
-  customizable: CustomizableState;
-  toggleAppIconVisibility: (isVisible: boolean) => Promise<void>;
-  toggleAlwaysOnTop: (isEnabled: boolean) => Promise<void>;
-  toggleAutostart: (isEnabled: boolean) => Promise<void>;
   loadData: () => void;
   sttMigrationError: string | null;
-  pluelyApiEnabled: boolean;
-  setPluelyApiEnabled: (enabled: boolean) => Promise<void>;
   hasActiveLicense: boolean;
   setHasActiveLicense: Dispatch<SetStateAction<boolean>>;
-  selectedAudioDevices: {
-    input: { id: string; name: string };
-    output: { id: string; name: string };
-  };
-  setSelectedAudioDevices: Dispatch<
-    SetStateAction<{
-      input: { id: string; name: string };
-      output: { id: string; name: string };
-    }>
-  >;
+  cursorType: CursorType;
   setCursorType: (type: CursorType) => void;
-  supportsImages: boolean;
-  setSupportsImages: (value: boolean) => void;
 
   // Shared attachment buffer (used by chat composer and listening mode)
   attachedFiles: AttachedFile[];

@@ -1,120 +1,60 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Button, Card, Switch } from "@/components";
 import { RotateCcw, AlertCircle, Keyboard } from "lucide-react";
-import {
-  getShortcutsConfig,
-  updateShortcutBinding,
-  resetShortcutsToDefaults,
-  checkShortcutConflicts,
-  formatShortcutKeyForDisplay,
-  getPlatformDefaultKey,
-  isLinux,
-} from "@/lib";
-import { ShortcutBinding } from "@/types";
+import { formatShortcutKeyForDisplay, isLinux } from "@/lib";
+import { Settings, ShortcutBinding } from "@/types";
 import { DEFAULT_SHORTCUT_ACTIONS } from "@/config";
+import { useApp } from "@/contexts";
 import { invoke } from "@tauri-apps/api/core";
 import { ShortcutRecorder } from "./ShortcutRecorder";
 
 export const ShortcutManager = () => {
-  const [bindings, setBindings] = useState<Record<string, ShortcutBinding>>({});
+  const { settings, setSetting } = useApp();
+  const bindings = settings.shortcuts.bindings;
   const [editingAction, setEditingAction] = useState<string | null>(null);
   const [conflicts, setConflicts] = useState<string[]>([]);
   const [isApplying, setIsApplying] = useState(false);
 
-  useEffect(() => {
-    loadShortcuts();
-  }, []);
-
-  const loadShortcuts = () => {
-    try {
-      setBindings(getShortcutsConfig().bindings);
-    } catch (error) {
-      setConflicts([`Stored shortcuts are unreadable (${error}). Reset to recover.`]);
-    }
-  };
-
-  const handleToggleEnabled = async (actionId: string, enabled: boolean) => {
-    const binding = bindings[actionId];
-    if (!binding) return;
-
-    const newBinding = { ...binding, enabled };
-    const updatedBindings = { ...bindings, [actionId]: newBinding };
-    setBindings(updatedBindings);
-
-    // Update storage
-    updateShortcutBinding(actionId, binding.key, enabled);
-
-    // Apply to backend
-    await applyShortcuts(updatedBindings);
-  };
-
-  const handleSaveShortcut = async (actionId: string, key: string) => {
-    // Check for conflicts
-    const conflict = checkShortcutConflicts(key, actionId);
-    if (conflict) {
-      setConflicts([
-        `Shortcut "${key}" is already used by: ${conflict.actions
-          .map((id) => DEFAULT_SHORTCUT_ACTIONS.find((a) => a.id === id)?.name)
-          .join(", ")}`,
-      ]);
-      return;
-    }
-
-    const binding = bindings[actionId] || {
-      action: actionId,
-      key: "",
-      enabled: true,
-    };
-    const newBinding = { ...binding, key };
-    const updatedBindings = { ...bindings, [actionId]: newBinding };
-    setBindings(updatedBindings);
-
-    // Update storage
-    updateShortcutBinding(actionId, key, binding.enabled);
-
-    // Apply to backend
-    await applyShortcuts(updatedBindings);
-
-    // Close editor and clear conflicts
-    setEditingAction(null);
-    setConflicts([]);
-  };
-
+  // Rust validates, registers and stores the whole set, or rejects it untouched
   const applyShortcuts = async (
     updatedBindings: Record<string, ShortcutBinding>
   ) => {
     setIsApplying(true);
     try {
-      await invoke("update_shortcuts", {
-        config: { bindings: updatedBindings },
-      });
+      await setSetting({ key: "shortcuts", value: { bindings: updatedBindings } });
+      setConflicts([]);
+      setEditingAction(null);
     } catch (error) {
-      console.error("Failed to apply shortcuts:", error);
       setConflicts([`Failed to apply shortcuts: ${error}`]);
     } finally {
       setIsApplying(false);
     }
   };
 
-  const handleReset = async () => {
-    setIsApplying(true);
-    try {
-      const defaultConfig = resetShortcutsToDefaults();
+  const handleToggleEnabled = async (actionId: string, enabled: boolean) => {
+    const binding = bindings[actionId];
+    if (!binding) return;
+    await applyShortcuts({ ...bindings, [actionId]: { ...binding, enabled } });
+  };
 
-      await applyShortcuts(defaultConfig.bindings);
-
-      setBindings(defaultConfig.bindings);
-      setConflicts([]);
-      setEditingAction(null);
-
-      // Reload to ensure fresh state
-      loadShortcuts();
-    } catch (error) {
-      console.error("Failed to reset shortcuts:", error);
-      setConflicts(["Failed to reset shortcuts. Please try again."]);
-    } finally {
-      setIsApplying(false);
+  const handleSaveShortcut = async (actionId: string, key: string) => {
+    const taken = Object.entries(bindings)
+      .filter(
+        ([id, b]) =>
+          id !== actionId && b.enabled && b.key.toLowerCase() === key.toLowerCase()
+      )
+      .map(([id]) => DEFAULT_SHORTCUT_ACTIONS.find((a) => a.id === id)?.name ?? id);
+    if (taken.length > 0) {
+      setConflicts([`Shortcut "${key}" is already used by: ${taken.join(", ")}`]);
+      return;
     }
+    const binding = bindings[actionId] ?? { action: actionId, key: "", enabled: true };
+    await applyShortcuts({ ...bindings, [actionId]: { ...binding, key } });
+  };
+
+  const handleReset = async () => {
+    const defaults = await invoke<Settings>("default_settings");
+    await applyShortcuts(defaults.shortcuts.bindings);
   };
 
   return (
@@ -164,11 +104,7 @@ export const ShortcutManager = () => {
       {/* Flat Shortcuts List */}
       <div className="space-y-3">
         {DEFAULT_SHORTCUT_ACTIONS.map((action) => {
-          const binding = bindings[action.id] || {
-            action: action.id,
-            key: getPlatformDefaultKey(action),
-            enabled: true,
-          };
+          const binding = bindings[action.id];
           const isEditing = editingAction === action.id;
 
           return (

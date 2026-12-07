@@ -1,24 +1,16 @@
 // Storage keys
+// Renderer-only state; settings Rust reads live in its store (src/lib/settings.ts imports the old keys)
 export const STORAGE_KEYS = {
   THEME: "theme",
   TRANSPARENCY: "transparency",
-  SYSTEM_PROMPT: "system_prompt",
-  SELECTED_SYSTEM_PROMPT_ID: "selected_system_prompt_id",
   // add curl_ prefix because we are using curl to store the providers
   CUSTOM_AI_PROVIDERS: "curl_custom_ai_providers",
   CUSTOM_SPEECH_PROVIDERS: "curl_custom_speech_providers",
   SELECTED_AI_PROVIDER: "curl_selected_ai_provider",
   SELECTED_STT_PROVIDER: "curl_selected_stt_provider",
-  SYSTEM_AUDIO_CONTEXT: "system_audio_context",
   SYSTEM_AUDIO_QUICK_ACTIONS: "system_audio_quick_actions",
-  CUSTOMIZABLE: "customizable",
-  PLUELY_API_ENABLED: "pluely_api_enabled",
-  SHORTCUTS: "shortcuts",
-  AUTOSTART_INITIALIZED: "autostart_initialized",
-
-  SELECTED_AUDIO_DEVICES: "selected_audio_devices",
-  RESPONSE_SETTINGS: "response_settings",
-  SUPPORTS_IMAGES: "supports_images",
+  CURSOR_TYPE: "cursor_type",
+  AUTO_SCROLL: "auto_scroll",
 } as const;
 
 // Max number of files that can be attached to a message

@@ -2,26 +2,11 @@ import { act } from "react";
 import { createRoot, Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { useSystemAudio } from "./useSystemAudio";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-const APP = {
-  selectedSttProvider: { provider: "", variables: {} },
-  allSttProviders: [],
-  selectedAIProvider: { provider: "", variables: {} },
-  allAiProviders: [],
-  systemPrompt: "",
-  selectedAudioDevices: { input: { id: "default" }, output: { id: "default" } },
-  attachedFiles: [],
-};
-vi.mock("@/contexts", () => ({ useApp: () => APP }));
-vi.mock("@/lib", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib")>()),
-  resolveProviderInput: async () => ({}),
-  buildEnhancedSystemPrompt: (s: string) => s,
-}));
 
 const CONTINUOUS = {
   enabled: false,
@@ -34,6 +19,27 @@ const CONTINUOUS = {
   noise_gate_threshold: 0.003,
   max_recording_duration_secs: 180,
 };
+
+const APP = {
+  selectedSttProvider: { provider: "", variables: {} },
+  allSttProviders: [],
+  selectedAIProvider: { provider: "", variables: {} },
+  allAiProviders: [],
+  settings: {
+    vad: CONTINUOUS,
+    systemAudioContext: { useSystemPrompt: true, content: "" },
+    systemPrompt: { text: "", savedId: null },
+  },
+  setSetting: (change: unknown) => invoke("set_setting", { change }),
+  attachedFiles: [],
+};
+vi.mock("@/contexts", () => ({ useApp: () => APP }));
+vi.mock("@/lib", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib")>()),
+  resolveProviderInput: async () => ({}),
+  buildEnhancedSystemPrompt: (s: string) => s,
+}));
+
 
 let calls: Array<[string, unknown]> = [];
 let hook: { current: ReturnType<typeof useSystemAudio> | null } = { current: null };
@@ -49,13 +55,13 @@ const record = (action: string) => ({ control: { kind: "record", action } });
 beforeEach(async () => {
   calls = [];
   hook = { current: null };
-  localStorage.setItem("vad_config_v2", JSON.stringify(CONTINUOUS));
   mockWindows("main");
   mockIPC(
     (cmd, args) => {
       calls.push([cmd, args]);
       if (cmd === "check_system_audio_access") return true;
-      if (cmd === "update_vad_config") throw "min_speech_ms must be < max_segment_ms";
+      if (cmd === "set_setting" && (args as { change: { key: string } }).change.key === "vad")
+        throw "min_speech_ms must be < max_segment_ms";
     },
     { shouldMockEvents: true }
   );

@@ -19,8 +19,7 @@ export const AudioRecorder = ({
   onTranscriptionComplete,
   onCancel,
 }: AudioRecorderProps) => {
-  const { selectedSttProvider, allSttProviders, selectedAudioDevices } =
-    useApp();
+  const { selectedSttProvider, allSttProviders } = useApp();
   const [started, setStarted] = useState(false);
   const [level, setLevel] = useState(0);
   const [isTranscribing, setIsTranscribing] = useState(false);
@@ -50,9 +49,7 @@ export const AudioRecorder = ({
 
     (async () => {
       const stt = await resolveProviderInput(selectedSttProvider, allSttProviders);
-      const deviceId = selectedAudioDevices.input.id;
       const text = await invoke<string | null>("record_push_to_talk", {
-        deviceId: deviceId === "default" ? null : deviceId,
         stt,
         events,
       });

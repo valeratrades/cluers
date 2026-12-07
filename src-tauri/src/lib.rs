@@ -4,6 +4,7 @@ mod db;
 mod llm;
 mod logging;
 mod screenshots;
+mod settings;
 mod shortcuts;
 mod window;
 use tauri::Manager;
@@ -34,12 +35,9 @@ fn get_app_version() -> String {
 pub fn run() {
     #[cfg(target_os = "linux")]
     let (forwarder, system_prompt, screenshots) = match cli::Cli::parse(&std::env::args().collect::<Vec<_>>()).and_then(|c| match c {
-        cli::Cli::Action(_) => Ok((true, cli::CliSystemPrompt::default(), screenshots::ScreenshotState::default())),
+        cli::Cli::Action(_) => Ok((true, None, screenshots::ScreenshotState::default())),
         cli::Cli::Launch { system_prompt, screenshots } => {
-            let prompt = match system_prompt {
-                Some(path) => cli::CliSystemPrompt::read(&path)?,
-                None => cli::CliSystemPrompt::default(),
-            };
+            let prompt = system_prompt.map(|path| cli::read_system_prompt(&path)).transpose()?;
             let shots = match screenshots {
                 Some(monitor) => {
                     cli::check_monitor(&monitor)?;
@@ -57,7 +55,7 @@ pub fn run() {
         }
     };
     #[cfg(not(target_os = "linux"))]
-    let (forwarder, system_prompt, screenshots) = (false, cli::CliSystemPrompt::default(), screenshots::ScreenshotState::default());
+    let (forwarder, system_prompt, screenshots) = (false, None, screenshots::ScreenshotState::default());
     logging::init(forwarder);
 
     // Get PostHog API key
@@ -72,7 +70,6 @@ pub fn run() {
         is_hidden: std::sync::Mutex::new(false),
     });
     let builder = builder
-        .manage(system_prompt)
         .manage(AudioState::default())
         .manage(speaker::PushToTalk::default())
         .manage(screenshots)
@@ -100,7 +97,11 @@ pub fn run() {
     let builder = builder.plugin(tauri_nspanel::init());
     let handler: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
         get_app_version,
-        cli::take_cli_system_prompt,
+        settings::get_settings,
+        settings::set_setting,
+        settings::default_settings,
+        settings::shortcut_error,
+        settings::import_settings,
         logging::js_log,
         window::set_window_height,
         window::set_input_region,
@@ -110,10 +111,7 @@ pub fn run() {
         screenshots::delete_screenshot,
         screenshots::list_monitors,
         llm::commands::check_screenshot_provider,
-        shortcuts::update_shortcuts,
         shortcuts::validate_shortcut_key,
-        shortcuts::set_app_icon_visibility,
-        shortcuts::set_always_on_top,
         shortcuts::exit_app,
         api::fetch_models,
         api::fetch_prompts,
@@ -143,8 +141,6 @@ pub fn run() {
         speaker::system_audio_control,
         speaker::check_system_audio_access,
         speaker::request_system_audio_access,
-        speaker::default_vad_config,
-        speaker::update_vad_config,
         speaker::calibrate_vad_thresholds,
         speaker::get_input_devices,
         speaker::get_output_devices,
@@ -157,7 +153,7 @@ pub fn run() {
             }
             handler(invoke)
         })
-        .setup(|app| {
+        .setup(move |app| {
             logging::banner(app.handle());
             // SQLite (rusqlite) state. Mirrors what tauri-plugin-sql resolved
             // for "sqlite:pluely.db": app_config_dir() + filename.
@@ -167,7 +163,9 @@ pub fn run() {
                 .expect("resolve app_config_dir")
                 .join("pluely.db");
             let db = db::Db::open(db_path).expect("open pluely.db");
+            let stored = settings::SettingsState::load(&db).expect("stored settings are readable");
             app.manage(db);
+            app.manage(stored);
 
             // Setup main window positioning
             window::setup_main_window(app).expect("Failed to setup main window");
@@ -185,12 +183,9 @@ pub fn run() {
                 use tauri_plugin_autostart::MacosLauncher;
 
                 #[allow(deprecated, unexpected_cfgs)]
-                if let Err(e) = app.handle().plugin(tauri_plugin_autostart::init(
-                    MacosLauncher::LaunchAgent,
-                    Some(vec![]),
-                )) {
-                    tracing::error!("Failed to initialize autostart plugin: {e}");
-                }
+                app.handle()
+                    .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![])))
+                    .expect("Failed to initialize autostart plugin");
             }
 
             app.handle()
@@ -200,6 +195,7 @@ pub fn run() {
             if std::env::var_os("WAYLAND_DISPLAY").is_some() {
                 tracing::warn!("global shortcuts use X11 key grabs and fire under Wayland only while an XWayland window has focus; bind `pluely --action <action_id>` in your compositor config instead");
             }
+            settings::startup(app.handle(), system_prompt)?;
             Ok(())
         });
 

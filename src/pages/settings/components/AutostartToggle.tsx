@@ -6,13 +6,13 @@ interface AutostartToggleProps {
 }
 
 export const AutostartToggle = ({ className }: AutostartToggleProps) => {
-  const { customizable, toggleAutostart } = useApp();
+  const { settings, setSetting } = useApp();
+  const isEnabled = settings.autostart;
 
-  const isEnabled = customizable?.autostart?.isEnabled ?? true;
-
-  const handleSwitchChange = async (checked: boolean) => {
-    await toggleAutostart(checked);
-  };
+  const handleSwitchChange = (checked: boolean) =>
+    setSetting({ key: "autostart", value: checked }).catch((e) =>
+      console.error("Failed to toggle autostart:", e)
+    );
 
   return (
     <div id="autostart" className={`space-y-2 ${className}`}>

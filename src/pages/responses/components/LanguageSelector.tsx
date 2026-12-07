@@ -1,21 +1,16 @@
 import { Header, Selection } from "@/components";
 import { LANGUAGES } from "@/lib";
-import { updateLanguage } from "@/lib/storage/response-settings.storage";
-import { useState, useEffect, useMemo } from "react";
-import { getResponseSettings } from "@/lib";
+import { useMemo } from "react";
+import { useApp } from "@/contexts";
 
 export const LanguageSelector = () => {
-  const [selectedLanguage, setSelectedLanguage] = useState<string>("english");
+  const { settings, setSetting } = useApp();
+  const selectedLanguage = settings.language;
 
-  useEffect(() => {
-    const settings = getResponseSettings();
-    setSelectedLanguage(settings.language);
-  }, []);
-
-  const handleLanguageChange = (languageId: string) => {
-    setSelectedLanguage(languageId);
-    updateLanguage(languageId);
-  };
+  const handleLanguageChange = (value: string) =>
+    setSetting({ key: "language", value }).catch((e) =>
+      console.error("Failed to set language:", e)
+    );
 
   const languageOptions = useMemo(() => {
     return LANGUAGES.map((lang) => ({

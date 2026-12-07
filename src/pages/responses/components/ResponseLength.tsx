@@ -1,22 +1,17 @@
 import { Card, Header } from "@/components";
 import { RESPONSE_LENGTHS } from "@/lib";
-import { updateResponseLength } from "@/lib/storage/response-settings.storage";
-import { useState, useEffect } from "react";
-import { getResponseSettings } from "@/lib";
+import { useApp } from "@/contexts";
+import { Settings } from "@/types";
 import { CheckCircle2 } from "lucide-react";
 
 export const ResponseLength = () => {
-  const [selectedLength, setSelectedLength] = useState<string>("auto");
+  const { settings, setSetting } = useApp();
+  const selectedLength = settings.responseLength;
 
-  useEffect(() => {
-    const settings = getResponseSettings();
-    setSelectedLength(settings.responseLength);
-  }, []);
-
-  const handleLengthChange = (lengthId: string) => {
-    setSelectedLength(lengthId);
-    updateResponseLength(lengthId);
-  };
+  const handleLengthChange = (value: Settings["responseLength"]) =>
+    setSetting({ key: "responseLength", value }).catch((e) =>
+      console.error("Failed to set response length:", e)
+    );
 
   return (
     <div className="space-y-4">

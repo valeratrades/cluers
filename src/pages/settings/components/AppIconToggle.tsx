@@ -6,11 +6,13 @@ interface AppIconToggleProps {
 }
 
 export const AppIconToggle = ({ className }: AppIconToggleProps) => {
-  const { customizable, toggleAppIconVisibility } = useApp();
+  const { settings, setSetting } = useApp();
+  const visible = settings.appIconVisible;
 
-  const handleSwitchChange = async (checked: boolean) => {
-    await toggleAppIconVisibility(checked);
-  };
+  const handleSwitchChange = (checked: boolean) =>
+    setSetting({ key: "appIconVisible", value: checked }).catch((e) =>
+      console.error("Failed to set app icon visibility:", e)
+    );
 
   return (
     <div id="app-icon" className={`space-y-2 ${className}`}>
@@ -23,19 +25,19 @@ export const AppIconToggle = ({ className }: AppIconToggleProps) => {
         <div className="flex items-center space-x-3">
           <div>
             <Label className="text-sm font-medium">
-              {!customizable.appIcon.isVisible
+              {!visible
                 ? "Show Icon in Dock/Taskbar"
                 : "Hide Icon from Dock/Taskbar"}
             </Label>
             <p className="text-xs text-muted-foreground mt-1">
               {`Toggle to make App Icon ${
-                !customizable.appIcon.isVisible ? "Visible" : "Hidden"
+                !visible ? "Visible" : "Hidden"
               }`}
             </p>
           </div>
         </div>
         <Switch
-          checked={customizable.appIcon.isVisible}
+          checked={visible}
           onCheckedChange={handleSwitchChange}
           aria-label="Toggle app icon visibility"
         />

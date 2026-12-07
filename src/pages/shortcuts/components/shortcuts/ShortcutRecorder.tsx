@@ -1,11 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Button } from "@/components";
 import { Check, X } from "lucide-react";
-import {
-  isMacOS,
-  validateShortcutKey,
-  formatShortcutKeyForDisplay,
-} from "@/lib";
+import { isMacOS, formatShortcutKeyForDisplay } from "@/lib";
 import { invoke } from "@tauri-apps/api/core";
 
 interface ShortcutRecorderProps {
@@ -145,12 +141,6 @@ export const ShortcutRecorder = ({
 
     // For move_window, skip validation as we'll add arrow keys in the backend
     if (!isMoveWindow) {
-      // Validate with frontend
-      if (!validateShortcutKey(shortcutKey)) {
-        setError("Invalid shortcut combination");
-        return;
-      }
-
       // Validate with backend
       try {
         const isValid = await invoke<boolean>("validate_shortcut_key", {

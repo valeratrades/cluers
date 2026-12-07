@@ -1,18 +1,16 @@
 import { Switch, Label, Header } from "@/components";
-import { useState, useEffect } from "react";
-import { getResponseSettings, updateAutoScroll } from "@/lib";
+import { useState } from "react";
+import { safeLocalStorage } from "@/lib";
+import { STORAGE_KEYS } from "@/config";
 
 export const AutoScrollToggle = () => {
-  const [autoScroll, setAutoScroll] = useState<boolean>(true);
-
-  useEffect(() => {
-    const settings = getResponseSettings();
-    setAutoScroll(settings.autoScroll);
-  }, []);
+  const [autoScroll, setAutoScroll] = useState<boolean>(
+    () => safeLocalStorage.getItem(STORAGE_KEYS.AUTO_SCROLL) !== "false"
+  );
 
   const handleSwitchChange = (checked: boolean) => {
     setAutoScroll(checked);
-    updateAutoScroll(checked);
+    safeLocalStorage.setItem(STORAGE_KEYS.AUTO_SCROLL, String(checked));
   };
 
   return (

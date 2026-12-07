@@ -25,7 +25,7 @@ export const Files = ({
   isFilesPopoverOpen,
   setIsFilesPopoverOpen,
 }: UseCompletionReturn) => {
-  const { supportsImages } = useApp();
+  const { supportsImages } = useApp().settings;
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleAddMoreClick = () => {

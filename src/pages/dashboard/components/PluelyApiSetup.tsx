@@ -32,11 +32,12 @@ interface Model {
 }
 
 export const PluelyApiSetup = () => {
-  const {
-    pluelyApiEnabled,
-    setPluelyApiEnabled,
-    setSupportsImages,
-  } = useApp();
+  const { settings, setSetting } = useApp();
+  const pluelyApiEnabled = settings.pluelyApiEnabled;
+  const setPluelyApiEnabled = (value: boolean) =>
+    setSetting({ key: "pluelyApiEnabled", value }).catch((e) =>
+      setError(`Failed to toggle Pluely API: ${e}`)
+    );
 
   const [error, setError] = useState<string | null>(null);
   const [models, setModels] = useState<Model[]>([]);
@@ -90,7 +91,7 @@ export const PluelyApiSetup = () => {
 
     if (pluelyApiEnabled) {
       const hasImageSupport = model.modality?.includes("image") ?? false;
-      setSupportsImages(hasImageSupport);
+      await setSetting({ key: "supportsImages", value: hasImageSupport });
     }
 
     try {

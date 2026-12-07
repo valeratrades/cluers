@@ -26,3 +26,12 @@ export const isMacOS = (): boolean => getPlatform() === "macos";
  * Check if current platform is Linux
  */
 export const isLinux = (): boolean => getPlatform() === "linux";
+
+export const formatShortcutKeyForDisplay = (key: string): string =>
+  key
+    .split("+")
+    .map((part) => {
+      const trimmed = part.trim();
+      return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+    })
+    .join(" + ");

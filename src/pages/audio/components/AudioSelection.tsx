@@ -9,12 +9,12 @@ import {
 import { MicIcon, RefreshCwIcon, HeadphonesIcon } from "lucide-react";
 import { useState, useEffect } from "react";
 import { useApp } from "@/contexts";
-import { STORAGE_KEYS } from "@/config/constants";
-import { safeLocalStorage } from "@/lib/storage";
 import { invoke } from "@tauri-apps/api/core";
+import { SelectedDevice } from "@/types";
 
 export const AudioSelection = () => {
-  const { selectedAudioDevices, setSelectedAudioDevices } = useApp();
+  const { settings, setSetting } = useApp();
+  const selectedAudioDevices = settings.audioDevices;
 
   const [isLoadingDevices, setIsLoadingDevices] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -34,20 +34,12 @@ export const AudioSelection = () => {
   });
 
   type Device = { id: string; name: string; is_default: boolean };
-  // "" is the system default; a saved device that is not listed stays selected so capture fails loudly
-  const deviceLabel = (list: Device[], selected: { id: string; name: string }) => {
-    if (!selected.id) return "System default";
+  // a saved device that is not listed stays selected so capture fails loudly
+  const deviceLabel = (list: Device[], selected: SelectedDevice | null) => {
+    if (!selected) return "System default";
     const d = list.find((d) => d.id === selected.id);
     if (!d) return `${selected.name || selected.id} (not connected)`;
     return d.name + (d.is_default ? " (Default)" : "");
-  };
-
-  // Save devices to localStorage
-  const saveToStorage = (newDevices: typeof selectedAudioDevices) => {
-    safeLocalStorage.setItem(
-      STORAGE_KEYS.SELECTED_AUDIO_DEVICES,
-      JSON.stringify(newDevices)
-    );
   };
 
   // Load all audio devices (input and output)
@@ -100,9 +92,9 @@ export const AudioSelection = () => {
       ...selectedAudioDevices,
       [type]: { id: deviceId, name: selectedDevice.name },
     };
-
-    setSelectedAudioDevices(newDevices);
-    saveToStorage(newDevices);
+    setSetting({ key: "audioDevices", value: newDevices }).catch((e) =>
+      setLoadError(`Failed to save device: ${e}`)
+    );
 
     setShowSuccess((prev) => ({ ...prev, [type]: true }));
     setTimeout(() => {
@@ -129,7 +121,7 @@ export const AudioSelection = () => {
           <div className="space-y-2">
             <div className="flex items-center gap-2">
               <Select
-                value={selectedAudioDevices.input.id}
+                value={selectedAudioDevices.input?.id ?? ""}
                 onValueChange={(value) => handleDeviceChange("input", value)}
                 disabled={isLoadingDevices || devices?.input?.length === 0}
               >
@@ -179,7 +171,7 @@ export const AudioSelection = () => {
             <div className="text-xs text-green-500 bg-green-500/10 p-3 rounded-md">
               <strong>✓ Microphone changed successfully!</strong>
               <br />
-              Using: {selectedAudioDevices.input.name || "Unknown device"}
+              Using: {selectedAudioDevices.input?.name}
             </div>
           )}
 
@@ -218,7 +210,7 @@ export const AudioSelection = () => {
           <div className="space-y-2">
             <div className="flex items-center gap-2">
               <Select
-                value={selectedAudioDevices.output.id}
+                value={selectedAudioDevices.output?.id ?? ""}
                 onValueChange={(value) => handleDeviceChange("output", value)}
                 disabled={isLoadingDevices || devices?.output?.length === 0}
               >
@@ -269,7 +261,7 @@ export const AudioSelection = () => {
             <div className="text-xs text-green-500 bg-green-500/10 p-3 rounded-md">
               <strong>✓ Output device changed successfully!</strong>
               <br />
-              Using: {selectedAudioDevices.output.name || "Unknown device"}
+              Using: {selectedAudioDevices.output?.name}
             </div>
           )}
 

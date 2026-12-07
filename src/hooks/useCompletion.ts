@@ -5,11 +5,12 @@ import { useApp } from "@/contexts";
 import {
   appendTurn,
   loadConversation as loadConversationFromDb,
-  getResponseSettings,
   buildEnhancedSystemPrompt,
+  safeLocalStorage,
   resolveProviderInput,
 } from "@/lib";
 import type { AttachedFile, ChatConversation, ChatMessage } from "@/types";
+import { STORAGE_KEYS } from "@/config";
 import { useStream } from "./useCompletionCore";
 
 interface CompletionState {
@@ -25,7 +26,7 @@ export const useCompletion = () => {
   const {
     selectedAIProvider,
     allAiProviders,
-    systemPrompt,
+    settings,
     attachedFiles,
     addAttachedFile,
     removeAttachedFile,
@@ -76,7 +77,7 @@ export const useCompletion = () => {
           {
             provider: await resolveProviderInput(selectedAIProvider, allAiProviders),
             message,
-            systemPrompt: buildEnhancedSystemPrompt(systemPrompt || undefined),
+            systemPrompt: buildEnhancedSystemPrompt(settings.systemPrompt.text, settings),
             history: state.conversationHistory.map(({ role, content }) => ({ role, content })),
             attachedFiles: files,
           },
@@ -125,7 +126,7 @@ export const useCompletion = () => {
       stream.run,
       selectedAIProvider,
       allAiProviders,
-      systemPrompt,
+      settings,
       state.conversationHistory,
       state.currentConversationId,
     ]
@@ -292,12 +293,11 @@ export const useCompletion = () => {
 
   // Auto scroll to bottom when response updates
   useEffect(() => {
-    const responseSettings = getResponseSettings();
     if (
       !keepEngaged &&
       state.response &&
       scrollAreaRef.current &&
-      responseSettings.autoScroll
+      safeLocalStorage.getItem(STORAGE_KEYS.AUTO_SCROLL) !== "false"
     ) {
       const scrollElement = scrollAreaRef.current.querySelector(
         "[data-radix-scroll-area-viewport]"

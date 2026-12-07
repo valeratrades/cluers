@@ -70,6 +70,30 @@ Generated in Rust. Conversation IDs are uuid v4. Message timestamps are
 `append_message` — replaces the previous TS-side `MESSAGE_ID_OFFSET`
 ordering hack.
 
+## `src-tauri/src/settings.rs` — settings store
+
+Every setting Rust reads is owned by Rust; the renderer displays `Settings` and sends intents.
+
+```
+renderer ── set_setting({key, value}) ──► apply side effect ─► upsert row ─► store ─► emit "settings-changed"(Settings)
+renderer ◄─ get_settings / "settings-changed" ──┘           readers: capture, calibration, push-to-talk, startup, CLI
+```
+
+- One `settings!` table generates `Settings` (camelCase on the wire), its defaults, `SettingChange`
+  (`{key, value}`, one variant per field) and the load. Adding a field is one line there plus one arm in `apply`
+  (exhaustive, so every field states its side effect). TS mirrors it in `src/types/settings.ts`.
+- Storage: one row per field in the SQLite `settings` table (key = field name, JSON value). An absent row is the
+  field's default; an unparsable one fails startup. Other keys there (`pluely_selected_model`) are not settings.
+- `set` holds the store mutex across apply, persist and emit, so writers serialize; a change is stored only if it
+  applied (an unregistrable shortcut set or a refused autostart is rejected whole).
+- Startup applies the stored values before any webview: shortcuts, autostart (synced to the setting every start),
+  always-on-top, app icon. Shortcut and autostart failures depend on the environment, so they are logged, not
+  fatal; the shortcut one is shown in the main bar (`shortcut_error`).
+- The pre-Rust localStorage keys are read once by the main window (`src/lib/settings.ts`), sent through
+  `import_settings` (stored without apply, then applied like at startup) and deleted.
+- `system_prompt.saved_id` follows the `system_prompts` row: editing it updates the text, deleting it clears the id.
+- Stays in localStorage (only the UI reads it): cursor type, auto-scroll, theme, quick actions, providers.
+
 ## `src-tauri/src/llm/` — LLM streaming + provider secrets
 
 All LLM HTTP traffic and all API-key storage live in Rust. The TypeScript
@@ -164,8 +188,9 @@ previous fire-and-forget `report_api_error` spawns are awaited inline.
   `Record` start/send/discard only drive the recorder inside it; each recording
   is one turn (`Flush`), and the limit auto-sends. Stop drops everything:
   the recording and any in-flight STT/LLM.
-- The VAD config is a `watch` in `AudioState`; `update_vad_config` reaches the
-  live segmenters and `Turns`. `default_vad_config` is the only source of
+- The capture reads VAD config and devices from the settings store at start. The
+  VAD config is a `watch` in `AudioState`; storing the `vad` setting reaches the
+  live segmenters and `Turns`. `VadConfig::default` is the only source of
   defaults. The hop is the constant `vad::HOP_MS`, so a live change never
   touches the stream state.
 - `start` while live is `Err("Capture already running")`; `stop` is idempotent
@@ -216,10 +241,9 @@ previous fire-and-forget `report_api_error` spawns are awaited inline.
 
 ## Global shortcuts
 
-- Config source is the main renderer's localStorage. `useApp` (main-window
-  root hook) sends it through `update_shortcuts` on mount; a failure is shown
-  in the main bar and forwarded to `js_log`.
-- `update_shortcuts` validates the whole config first (unknown action ids and
+- Config is the `shortcuts` setting: registered at startup and on every
+  `set_setting`; a startup failure is shown in the main bar.
+- `shortcuts::register` validates the whole config first (unknown action ids and
   unparsable keys reject it untouched), then each plugin registration owns its
   `Action` via `on_shortcut`. No lookup map, no re-parsing per press.
 - Handlers run on the global-hotkey thread: errors are `tracing::error!`ed,
@@ -246,9 +270,8 @@ previous fire-and-forget `report_api_error` spawns are awaited inline.
   bindsym ctrl+shift+s exec pluely --action screenshot
   ```
 - `pluely [--system-prompt <file>] [--screenshots <monitor>]` (`src-tauri/src/cli.rs`, flag/value
-  pairs, each at most once). `--system-prompt` picks the file as the system prompt, as the dashboard
-  would; Rust holds it until a renderer calls `take_cli_system_prompt` (on mount, and on the
-  `cli-system-prompt` event). `--screenshots` turns screenshots on (see Screenshots). Both are
+  pairs, each at most once). `--system-prompt` stores the file's text as the `systemPrompt` setting
+  (no saved id), as picking it in the dashboard would. `--screenshots` turns screenshots on (see Screenshots). Both are
   forwarded the same way, so a running instance takes them too; an unknown monitor exits 2 naming the
   available ones.
 

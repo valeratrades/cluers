@@ -1,13 +1,11 @@
 //! `pluely [--action <action_id> | [--system-prompt <file>] [--screenshots <monitor>]]`. A second launch hands
 //! its argv to the running instance (tauri-plugin-single-instance, D-Bus) and exits.
-use std::path::Path;
-use std::sync::Mutex;
-
 #[cfg(target_os = "linux")]
 use {
+    crate::settings::{ActivePrompt, SettingChange},
     crate::shortcuts::{self, Action},
-    std::path::PathBuf,
-    tauri::{AppHandle, Emitter, Manager, Runtime},
+    std::path::{Path, PathBuf},
+    tauri::{AppHandle, Runtime},
 };
 
 #[cfg(target_os = "linux")]
@@ -56,16 +54,9 @@ pub(crate) fn check_monitor(monitor: &str) -> Result<(), String> {
     }
 }
 
-/// A `--system-prompt` file's contents, until the renderer takes it.
-#[derive(Default)]
-pub(crate) struct CliSystemPrompt(Mutex<Option<String>>);
-
-impl CliSystemPrompt {
-    pub(crate) fn read(path: &Path) -> Result<Self, String> {
-        let prompt = std::fs::read_to_string(path)
-            .map_err(|e| format!("--system-prompt {}: {e}", path.display()))?;
-        Ok(Self(Mutex::new(Some(prompt))))
-    }
+#[cfg(target_os = "linux")]
+pub(crate) fn read_system_prompt(path: &Path) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| format!("--system-prompt {}: {e}", path.display()))
 }
 
 #[cfg(target_os = "linux")]
@@ -77,9 +68,8 @@ pub(crate) fn forwarded<R: Runtime>(app: &AppHandle<R>, argv: &[String], cwd: &s
             screenshots,
         } => {
             if let Some(path) = system_prompt {
-                let CliSystemPrompt(prompt) = CliSystemPrompt::read(&Path::new(cwd).join(path))?;
-                *app.state::<CliSystemPrompt>().0.lock().unwrap() = prompt.into_inner().unwrap();
-                app.emit("cli-system-prompt", ()).map_err(|e| e.to_string())?;
+                let text = read_system_prompt(&Path::new(cwd).join(path))?;
+                crate::settings::set(app, SettingChange::SystemPrompt(ActivePrompt { text, saved_id: None }))?;
             }
             match screenshots {
                 Some(monitor) => crate::screenshots::turn_on(app, monitor),
@@ -90,9 +80,4 @@ pub(crate) fn forwarded<R: Runtime>(app: &AppHandle<R>, argv: &[String], cwd: &s
     if let Err(e) = result {
         tracing::error!("forwarded cli failed: {e}"); // the sending process has already exited: nothing to return to
     }
-}
-
-#[tauri::command]
-pub(crate) fn take_cli_system_prompt(state: tauri::State<CliSystemPrompt>) -> Option<String> {
-    state.0.lock().unwrap().take()
 }

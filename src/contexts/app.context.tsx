@@ -1,6 +1,5 @@
 import {
   AI_PROVIDERS,
-  DEFAULT_SYSTEM_PROMPT,
   SPEECH_TO_TEXT_PROVIDERS,
   STORAGE_KEYS,
 } from "@/config";
@@ -10,29 +9,20 @@ import {
   trackAppStart,
   pluelySelectedModelGet,
 } from "@/lib";
-import {
-  getCustomizableState,
-  setCustomizableState,
-  updateAppIconVisibility,
-  updateAlwaysOnTop,
-  updateAutostart,
-  CustomizableState,
-  DEFAULT_CUSTOMIZABLE_STATE,
-  CursorType,
-  updateCursorType,
-  getCustomProviders,
-  migrateSttLegacyStorage,
-} from "@/lib/storage";
+import { getCustomProviders, migrateSttLegacyStorage } from "@/lib/storage";
+import { importLegacySettings } from "@/lib/settings";
 import {
   AttachedFile,
+  CursorType,
   IContextType,
+  SettingChange,
+  Settings,
   TYPE_PROVIDER,
 } from "@/types";
 import { MAX_FILES } from "@/config";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { enable, disable } from "@tauri-apps/plugin-autostart";
 import {
   ChangeEvent,
   ClipboardEvent,
@@ -49,31 +39,11 @@ const AppContext = createContext<IContextType | undefined>(undefined);
 
 // Create the provider component
 export const AppProvider = ({ children }: { children: ReactNode }) => {
-  const [systemPrompt, setSystemPrompt] = useState<string>(
-    safeLocalStorage.getItem(STORAGE_KEYS.SYSTEM_PROMPT) ||
-      DEFAULT_SYSTEM_PROMPT
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const setSetting = useCallback(
+    (change: SettingChange) => invoke<void>("set_setting", { change }),
+    []
   );
-
-  const [selectedAudioDevices, setSelectedAudioDevices] = useState<{
-    input: { id: string; name: string };
-    output: { id: string; name: string };
-  }>(() => {
-    const savedDevices = safeLocalStorage.getItem(
-      STORAGE_KEYS.SELECTED_AUDIO_DEVICES
-    );
-    if (savedDevices) {
-      try {
-        return JSON.parse(savedDevices);
-      } catch {
-        // Return default on parse error
-      }
-    }
-
-    return {
-      input: { id: "", name: "" },
-      output: { id: "", name: "" },
-    };
-  });
 
   // AI Providers
   const [customAiProviders, setCustomAiProviders] = useState<TYPE_PROVIDER[]>(
@@ -104,26 +74,12 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   // rethrown during render so the root error boundary shows it
   const [fatal, setFatal] = useState<Error | null>(null);
 
-  // Unified Customizable State
-  const [customizable, setCustomizable] = useState<CustomizableState>(
-    DEFAULT_CUSTOMIZABLE_STATE
+  const [cursorType, setCursorTypeState] = useState<CursorType>(
+    () =>
+      (safeLocalStorage.getItem(STORAGE_KEYS.CURSOR_TYPE) as CursorType | null) ??
+      "invisible"
   );
   const [hasActiveLicense, setHasActiveLicense] = useState<boolean>(true);
-  const [supportsImages, setSupportsImagesState] = useState<boolean>(() => {
-    const stored = safeLocalStorage.getItem(STORAGE_KEYS.SUPPORTS_IMAGES);
-    return stored === null ? true : stored === "true";
-  });
-
-  // Wrapper to sync supportsImages to localStorage
-  const setSupportsImages = (value: boolean) => {
-    setSupportsImagesState(value);
-    safeLocalStorage.setItem(STORAGE_KEYS.SUPPORTS_IMAGES, String(value));
-  };
-
-  // Pluely API State
-  const [pluelyApiEnabled, setPluelyApiEnabledState] = useState<boolean>(
-    safeLocalStorage.getItem(STORAGE_KEYS.PLUELY_API_ENABLED) === "true"
-  );
 
   // Shared attachment buffer (chat composer + listening mode)
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
@@ -215,16 +171,8 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     [attachedFiles.length, addAttachedFile]
   );
 
-  // Function to load AI, STT and system prompt data from storage
+  // Function to load AI and STT providers from storage
   const loadData = () => {
-    // Load system prompt
-    const savedSystemPrompt = safeLocalStorage.getItem(
-      STORAGE_KEYS.SYSTEM_PROMPT
-    );
-    if (savedSystemPrompt) {
-      setSystemPrompt(savedSystemPrompt || DEFAULT_SYSTEM_PROMPT);
-    }
-
     try {
       setCustomAiProviders(getCustomProviders("ai"));
       setCustomSttProviders(getCustomProviders("stt"));
@@ -247,56 +195,9 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     if (savedSelectedStt) {
       setSelectedSttProvider(JSON.parse(savedSelectedStt));
     }
-
-    // Load customizable state
-    const customizableState = getCustomizableState();
-    setCustomizable(customizableState);
-
-    updateCursor(customizableState.cursor.type || "invisible");
-
-    const stored = safeLocalStorage.getItem(STORAGE_KEYS.CUSTOMIZABLE);
-    if (!stored) {
-      // save the default state
-      setCustomizableState(customizableState);
-    } else {
-      // check if we need to update the schema
-      try {
-        const parsed = JSON.parse(stored);
-        if (!parsed.autostart) {
-          // save the merged state with new autostart property
-          setCustomizableState(customizableState);
-          updateCursor(customizableState.cursor.type || "invisible");
-        }
-      } catch (error) {
-        console.debug("Failed to check customizable state schema:", error);
-      }
-    }
-
-    // Load Pluely API enabled state
-    const savedPluelyApiEnabled = safeLocalStorage.getItem(
-      STORAGE_KEYS.PLUELY_API_ENABLED
-    );
-    if (savedPluelyApiEnabled !== null) {
-      setPluelyApiEnabledState(savedPluelyApiEnabled === "true");
-    }
-
-    // Load selected audio devices
-    const savedAudioDevices = safeLocalStorage.getItem(
-      STORAGE_KEYS.SELECTED_AUDIO_DEVICES
-    );
-    if (savedAudioDevices) {
-      try {
-        const parsed = JSON.parse(savedAudioDevices);
-        if (parsed && typeof parsed === "object") {
-          setSelectedAudioDevices(parsed);
-        }
-      } catch {
-        console.warn("Failed to parse selected audio devices");
-      }
-    }
   };
 
-  const updateCursor = (type: CursorType | undefined) => {
+  const updateCursor = (type: CursorType) => {
     try {
       const currentWindow = getCurrentWindow();
       const platform = getPlatform();
@@ -314,8 +215,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       }
 
       // For overlay windows (main, capture-overlay-*)
-      const safeType = type || "invisible";
-      const cursorValue = type === "invisible" ? "none" : safeType;
+      const cursorValue = type === "invisible" ? "none" : type;
       document.documentElement.style.setProperty("--cursor-type", cursorValue);
     } catch (error) {
       document.documentElement.style.setProperty("--cursor-type", "default");
@@ -338,96 +238,23 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       setSttMigrationError(String(e))
     );
     initializeApp();
+    updateCursor(cursorType);
   }, []);
 
-  // Handle customizable settings on state changes
   useEffect(() => {
-    const applyCustomizableSettings = async () => {
-      try {
-        await Promise.all([
-          invoke("set_app_icon_visibility", {
-            visible: customizable.appIcon.isVisible,
-          }),
-          invoke("set_always_on_top", {
-            enabled: customizable.alwaysOnTop.isEnabled,
-          }),
-        ]);
-      } catch (error) {
-        console.error("Failed to apply customizable settings:", error);
-      }
-    };
-
-    applyCustomizableSettings();
-  }, [customizable]);
-
-  useEffect(() => {
-    const initializeAutostart = async () => {
-      try {
-        const autostartInitialized = safeLocalStorage.getItem(
-          STORAGE_KEYS.AUTOSTART_INITIALIZED
-        );
-
-        // Only apply autostart on the very first launch
-        if (!autostartInitialized) {
-          const autostartEnabled = customizable?.autostart?.isEnabled ?? true;
-
-          if (autostartEnabled) {
-            await enable();
-          } else {
-            await disable();
-          }
-
-          // Mark as initialized so this never runs again
-          safeLocalStorage.setItem(STORAGE_KEYS.AUTOSTART_INITIALIZED, "true");
-        }
-      } catch (error) {
-        console.debug("Autostart initialization skipped:", error);
-      }
-    };
-
-    initializeAutostart();
-  }, []);
-
-  // Listen for app icon hide/show events when window is toggled
-  useEffect(() => {
-    const handleAppIconVisibility = async (isVisible: boolean) => {
-      try {
-        await invoke("set_app_icon_visibility", { visible: isVisible });
-      } catch (error) {
-        console.error("Failed to set app icon visibility:", error);
-      }
-    };
-
-    const unlistenHide = listen("handle-app-icon-on-hide", async () => {
-      const currentState = getCustomizableState();
-      // Only hide app icon if user has set it to hide mode
-      if (!currentState.appIcon.isVisible) {
-        await handleAppIconVisibility(false);
-      }
-    });
-
-    const unlistenShow = listen("handle-app-icon-on-show", async () => {
-      // Always show app icon when window is shown, regardless of user setting
-      await handleAppIconVisibility(true);
-    });
-
-    return () => {
-      unlistenHide.then((fn) => fn());
-      unlistenShow.then((fn) => fn());
-    };
-  }, []);
-
-  // `pluely --system-prompt <file>`: picked as if from the dashboard; storage events carry it to the other window
-  useEffect(() => {
-    const take = async () => {
-      const prompt = await invoke<string | null>("take_cli_system_prompt");
-      if (prompt === null) return;
-      safeLocalStorage.setItem(STORAGE_KEYS.SYSTEM_PROMPT, prompt);
-      safeLocalStorage.removeItem(STORAGE_KEYS.SELECTED_SYSTEM_PROMPT_ID);
-      setSystemPrompt(prompt);
-    };
-    void take();
-    const unlisten = listen("cli-system-prompt", () => void take());
+    const unlisten = listen<Settings>("settings-changed", (e) =>
+      setSettings(e.payload)
+    );
+    const imported =
+      getCurrentWindow().label === "main"
+        ? importLegacySettings()
+        : Promise.resolve();
+    imported
+      .then(() => invoke<Settings>("get_settings"))
+      .then(
+        (s) => setSettings((prev) => prev ?? s), // a newer settings-changed may have landed first
+        (e) => setFatal(e instanceof Error ? e : new Error(String(e)))
+      );
     return () => {
       unlisten.then((fn) => fn());
     };
@@ -436,19 +263,15 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   // Listen to storage events for real-time sync (e.g., multi-tab)
   useEffect(() => {
     const handleStorageChange = (e: StorageEvent) => {
-      // Sync supportsImages across windows
-      if (e.key === STORAGE_KEYS.SUPPORTS_IMAGES && e.newValue !== null) {
-        setSupportsImagesState(e.newValue === "true");
+      if (e.key === STORAGE_KEYS.CURSOR_TYPE && e.newValue !== null) {
+        setCursorTypeState(e.newValue as CursorType);
+        updateCursor(e.newValue as CursorType);
       }
-
       if (
         e.key === STORAGE_KEYS.CUSTOM_AI_PROVIDERS ||
         e.key === STORAGE_KEYS.SELECTED_AI_PROVIDER ||
         e.key === STORAGE_KEYS.CUSTOM_SPEECH_PROVIDERS ||
-        e.key === STORAGE_KEYS.SELECTED_STT_PROVIDER ||
-        e.key === STORAGE_KEYS.SYSTEM_PROMPT ||
-        e.key === STORAGE_KEYS.CUSTOMIZABLE ||
-        e.key === STORAGE_KEYS.SELECTED_AUDIO_DEVICES
+        e.key === STORAGE_KEYS.SELECTED_STT_PROVIDER
       ) {
         loadData();
       }
@@ -459,37 +282,26 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
 
   // Check if the current AI provider/model supports images
   useEffect(() => {
-    const checkImageSupport = async () => {
-      if (pluelyApiEnabled) {
-        // For Pluely API, check the selected model's modality
-        try {
-          const model = await pluelySelectedModelGet();
-          if (model) {
-            const hasImageSupport = model.modality?.includes("image") ?? false;
-            setSupportsImages(hasImageSupport);
-          } else {
-            // No model selected, assume no image support
-            setSupportsImages(false);
-          }
-        } catch (error) {
-          setSupportsImages(false);
-        }
-      } else {
-        // For custom AI providers, check if curl contains {{IMAGE}}
-        const provider = allAiProviders.find(
-          (p) => p.id === selectedAIProvider.provider
-        );
-        if (provider) {
-          const hasImageSupport = provider.curl?.includes("{{IMAGE}}") ?? false;
-          setSupportsImages(hasImageSupport);
-        } else {
-          setSupportsImages(true);
-        }
+    if (!settings) return;
+    const imageSupport = async () => {
+      if (settings.pluelyApiEnabled) {
+        const model = await pluelySelectedModelGet();
+        return model?.modality?.includes("image") ?? false;
       }
+      const provider = allAiProviders.find(
+        (p) => p.id === selectedAIProvider.provider
+      );
+      return provider ? provider.curl.includes("{{IMAGE}}") : true;
     };
-
-    checkImageSupport();
-  }, [pluelyApiEnabled, selectedAIProvider.provider]);
+    imageSupport()
+      .catch(() => false) // the Pluely model lookup failed: treat as text-only, as before
+      .then((value) =>
+        value === settings.supportsImages
+          ? undefined
+          : setSetting({ key: "supportsImages", value })
+      )
+      .catch((e) => console.error("Failed to store image support:", e));
+  }, [settings?.pluelyApiEnabled, selectedAIProvider.provider]);
 
   // Sync selected AI to localStorage
   useEffect(() => {
@@ -535,18 +347,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
 
-    // Update supportsImages immediately when provider changes
-    if (!pluelyApiEnabled) {
-      const selectedProvider = allAiProviders.find((p) => p.id === provider);
-      if (selectedProvider) {
-        const hasImageSupport =
-          selectedProvider.curl?.includes("{{IMAGE}}") ?? false;
-        setSupportsImages(hasImageSupport);
-      } else {
-        setSupportsImages(true);
-      }
-    }
-
     setSelectedAIProvider((prev) => ({
       ...prev,
       provider,
@@ -570,93 +370,18 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     setSelectedSttProvider((prev) => ({ ...prev, provider, variables }));
   };
 
-  // Toggle handlers
-  const toggleAppIconVisibility = async (isVisible: boolean) => {
-    const newState = updateAppIconVisibility(isVisible);
-    setCustomizable(newState);
-    try {
-      await invoke("set_app_icon_visibility", { visible: isVisible });
-      loadData();
-    } catch (error) {
-      console.error("Failed to toggle app icon visibility:", error);
-    }
-  };
-
-  const toggleAlwaysOnTop = async (isEnabled: boolean) => {
-    const newState = updateAlwaysOnTop(isEnabled);
-    setCustomizable(newState);
-    try {
-      await invoke("set_always_on_top", { enabled: isEnabled });
-      loadData();
-    } catch (error) {
-      console.error("Failed to toggle always on top:", error);
-    }
-  };
-
-  const toggleAutostart = async (isEnabled: boolean) => {
-    const newState = updateAutostart(isEnabled);
-    setCustomizable(newState);
-    try {
-      if (isEnabled) {
-        await enable();
-      } else {
-        await disable();
-      }
-      loadData();
-    } catch (error) {
-      console.error("Failed to toggle autostart:", error);
-      const revertedState = updateAutostart(!isEnabled);
-      setCustomizable(revertedState);
-    }
-  };
-
   const setCursorType = (type: CursorType) => {
-    setCustomizable((prev) => ({ ...prev, cursor: { type } }));
+    setCursorTypeState(type);
     updateCursor(type);
-    updateCursorType(type);
-    loadData();
-  };
-
-  const setPluelyApiEnabled = async (enabled: boolean) => {
-    setPluelyApiEnabledState(enabled);
-    safeLocalStorage.setItem(STORAGE_KEYS.PLUELY_API_ENABLED, String(enabled));
-
-    if (enabled) {
-      try {
-        const model = await pluelySelectedModelGet();
-        if (model) {
-          const hasImageSupport = model.modality?.includes("image") ?? false;
-          setSupportsImages(hasImageSupport);
-        } else {
-          // No model selected, assume no image support
-          setSupportsImages(false);
-        }
-      } catch (error) {
-        console.debug("Failed to check Pluely model image support:", error);
-        setSupportsImages(false);
-      }
-    } else {
-      // Switching to regular provider - check if curl contains {{IMAGE}}
-      const provider = allAiProviders.find(
-        (p) => p.id === selectedAIProvider.provider
-      );
-      if (provider) {
-        const hasImageSupport = provider.curl?.includes("{{IMAGE}}") ?? false;
-        setSupportsImages(hasImageSupport);
-      } else {
-        setSupportsImages(true);
-      }
-    }
-
-    loadData();
+    safeLocalStorage.setItem(STORAGE_KEYS.CURSOR_TYPE, type);
   };
 
   if (fatal) throw fatal;
+  if (!settings) return null;
 
-  // Create the context value (extend IContextType accordingly)
   const value: IContextType = {
-    systemPrompt,
-    setSystemPrompt,
+    settings,
+    setSetting,
     allAiProviders,
     customAiProviders,
     selectedAIProvider,
@@ -666,20 +391,11 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     selectedSttProvider,
     onSetSelectedSttProvider,
     sttMigrationError,
-    customizable,
-    toggleAppIconVisibility,
-    toggleAlwaysOnTop,
-    toggleAutostart,
     loadData,
-    pluelyApiEnabled,
-    setPluelyApiEnabled,
     hasActiveLicense,
     setHasActiveLicense,
-    selectedAudioDevices,
-    setSelectedAudioDevices,
+    cursorType,
     setCursorType,
-    supportsImages,
-    setSupportsImages,
     attachedFiles,
     addAttachedFile,
     removeAttachedFile,

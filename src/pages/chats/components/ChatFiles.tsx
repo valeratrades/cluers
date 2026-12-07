@@ -38,7 +38,7 @@ export const ChatFiles = ({
   setIsFilesPopoverOpen,
   disabled,
 }: ChatFilesProps) => {
-  const { supportsImages } = useApp();
+  const { supportsImages } = useApp().settings;
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleAddMoreClick = () => {

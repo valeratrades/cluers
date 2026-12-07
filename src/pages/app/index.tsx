@@ -23,7 +23,7 @@ import { getPlatform } from "@/lib";
 const App = () => {
   const { isHidden, systemAudio, shortcutError, screenshots } = useApp();
   const { resizeWindow } = useWindowResize();
-  const { customizable } = useAppContext();
+  const { cursorType } = useAppContext();
   const platform = getPlatform();
 
   const openDashboard = async () => {
@@ -101,7 +101,7 @@ const App = () => {
           <Updater />
           <DragButton />
         </Card>
-        {customizable.cursor.type === "invisible" && platform !== "linux" ? (
+        {cursorType === "invisible" && platform !== "linux" ? (
           <CustomCursor />
         ) : null}
       </div>

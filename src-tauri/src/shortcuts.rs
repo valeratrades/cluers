@@ -88,6 +88,30 @@ pub struct ShortcutsConfig {
     pub bindings: HashMap<String, ShortcutBinding>,
 }
 
+impl Default for ShortcutsConfig {
+    fn default() -> Self {
+        let m = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+        let keys = [
+            ("toggle_dashboard", format!("{m}+shift+d")),
+            ("toggle_window", format!("{m}+backslash")),
+            ("focus_input", format!("{m}+shift+i")),
+            ("move_window", m.to_string()),
+            ("system_audio", format!("{m}+shift+m")),
+            ("audio_recording", format!("{m}+shift+a")),
+            ("screenshot", format!("{m}+shift+s")),
+        ];
+        Self {
+            bindings: keys
+                .into_iter()
+                .map(|(action, key)| {
+                    let binding = ShortcutBinding { action: action.into(), key, enabled: true };
+                    (action.to_string(), binding)
+                })
+                .collect(),
+        }
+    }
+}
+
 fn bindings(config: &ShortcutsConfig) -> Result<Vec<(Shortcut, Action)>, String> {
     let parse = |key: &str, id: &str| {
         key.parse::<Shortcut>()
@@ -115,16 +139,12 @@ fn bindings(config: &ShortcutsConfig) -> Result<Vec<(Shortcut, Action)>, String>
     Ok(out)
 }
 
-/// Tauri command to update shortcuts dynamically
-#[tauri::command]
-pub fn update_shortcuts<R: Runtime>(
-    app: AppHandle<R>,
-    config: ShortcutsConfig,
-) -> Result<(), String> {
+/// Validates the whole config before touching the registered set.
+pub(crate) fn register<R: Runtime>(app: &AppHandle<R>, config: &ShortcutsConfig) -> Result<(), String> {
     let bindings =
-        bindings(&config).inspect_err(|e| tracing::error!("rejected shortcuts config: {e}"))?;
+        bindings(config).inspect_err(|e| tracing::error!("rejected shortcuts config: {e}"))?;
 
-    stop_all_move_windows(&app);
+    stop_all_move_windows(app);
     let gs = app.global_shortcut();
     gs.unregister_all().map_err(|e| e.to_string())?;
 
@@ -287,11 +307,11 @@ fn move_once<R: Runtime>(app: &AppHandle<R>, dir: Direction) -> tauri::Result<()
     window.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }))
 }
 
-/// Tauri command to validate shortcut key
+/// A global shortcut needs a modifier, or it would swallow plain typing.
 #[tauri::command]
 pub fn validate_shortcut_key(key: String) -> Result<bool, String> {
     match key.parse::<Shortcut>() {
-        Ok(_) => Ok(true),
+        Ok(s) => Ok(!s.mods.is_empty()),
         Err(e) => {
             tracing::debug!("Invalid shortcut '{key}': {e}");
             Ok(false)
@@ -299,9 +319,8 @@ pub fn validate_shortcut_key(key: String) -> Result<bool, String> {
     }
 }
 
-/// Tauri command to set app icon visibility in dock/taskbar
-#[tauri::command]
-pub fn set_app_icon_visibility<R: Runtime>(app: AppHandle<R>, visible: bool) -> Result<(), String> {
+/// Dock (macOS) / taskbar icon.
+pub(crate) fn set_app_icon_visibility<R: Runtime>(app: &AppHandle<R>, visible: bool) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         // On macOS, use activation policy to control dock icon
@@ -344,9 +363,7 @@ pub fn set_app_icon_visibility<R: Runtime>(app: AppHandle<R>, visible: bool) -> 
     Ok(())
 }
 
-/// Tauri command to set always on top state
-#[tauri::command]
-pub fn set_always_on_top<R: Runtime>(app: AppHandle<R>, enabled: bool) -> Result<(), String> {
+pub(crate) fn set_always_on_top<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("main") {
         window
             .set_always_on_top(enabled)
@@ -404,7 +421,7 @@ mod tests {
                 .manage(MoveWindowState::default())
                 .build(mock_context(noop_assets()))
                 .unwrap();
-            let err = update_shortcuts(app.handle().clone(), config).unwrap_err();
+            let err = register(app.handle(), &config).unwrap_err();
             assert!(err.contains(offender), "{offender}: {err}");
         }
     }

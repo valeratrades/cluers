@@ -9,6 +9,7 @@ import {
   DEFAULT_SYSTEM_PROMPT,
   STORAGE_KEYS,
 } from "@/config";
+import type { Settings, VadConfig } from "@/types";
 import {
   safeLocalStorage,
   generateConversationTitle,
@@ -16,19 +17,6 @@ import {
   resolveProviderInput,
   buildEnhancedSystemPrompt,
 } from "@/lib";
-
-// VAD Configuration interface matching Rust
-export interface VadConfig {
-  enabled: boolean;
-  sensitivity_rms: number;
-  peak_threshold: number;
-  silence_ms: number;
-  min_speech_ms: number;
-  pre_speech_ms: number;
-  max_segment_ms: number;
-  noise_gate_threshold: number;
-  max_recording_duration_secs: number;
-}
 
 // Live per-chunk metrics emitted from the Rust VAD loop (~10 Hz).
 export interface VadMetrics {
@@ -102,7 +90,6 @@ export function useSystemAudio() {
   const [isManagingQuickActions, setIsManagingQuickActions] =
     useState<boolean>(false);
   const [showQuickActions, setShowQuickActions] = useState<boolean>(true);
-  const [vadConfig, setVadConfig] = useState<VadConfig | null>(null);
   const [vadMetrics, setVadMetrics] = useState<VadMetrics | null>(null);
   const [lastCalibration, setLastCalibration] = useState<VadCalibration | null>(
     null
@@ -146,19 +133,21 @@ export function useSystemAudio() {
     persistRef.current = { id: null, chain: Promise.resolve() };
   }, []);
 
-  // Context management states
-  const [useSystemPrompt, setUseSystemPrompt] = useState<boolean>(true);
-  const [contextContent, setContextContent] = useState<string>("");
-
   const {
     selectedSttProvider,
     allSttProviders,
     selectedAIProvider,
     allAiProviders,
-    systemPrompt,
-    selectedAudioDevices,
+    settings,
+    setSetting,
     attachedFiles,
   } = useApp();
+  const vadConfig = settings.vad;
+  const { useSystemPrompt } = settings.systemAudioContext;
+  // local while typing: a round trip per keystroke would fight the caret
+  const [contextContent, setContextContent] = useState<string>(
+    settings.systemAudioContext.content
+  );
   const scrollAreaRef = useRef<HTMLDivElement>(null);
 
   // State-transition log. Cheap (fires only on changes) and has repeatedly
@@ -183,35 +172,6 @@ export function useSystemAudio() {
   useEffect(() => {
     dbg(`conversation: id=${conversation.id} msgs=${conversation.messages.length}`);
   }, [conversation]);
-
-  // Load context settings and VAD config from localStorage on mount
-  useEffect(() => {
-    const savedContext = safeLocalStorage.getItem(
-      STORAGE_KEYS.SYSTEM_AUDIO_CONTEXT
-    );
-    if (savedContext) {
-      try {
-        const parsed = JSON.parse(savedContext);
-        setUseSystemPrompt(parsed.useSystemPrompt ?? true);
-        setContextContent(parsed.contextContent ?? "");
-      } catch (error) {
-        setError(`Failed to load system audio context: ${error}`);
-      }
-    }
-
-    const savedVadConfig = safeLocalStorage.getItem("vad_config_v2");
-    if (savedVadConfig) {
-      try {
-        setVadConfig(JSON.parse(savedVadConfig));
-      } catch (error) {
-        setError(`Failed to load VAD config: ${error}`);
-      }
-    } else {
-      invoke<VadConfig>("default_vad_config")
-        .then(setVadConfig)
-        .catch((err) => setError(`Failed to load VAD defaults: ${err}`));
-    }
-  }, []);
 
   // Load quick actions from localStorage on mount
   useEffect(() => {
@@ -392,12 +352,12 @@ export function useSystemAudio() {
 
   const buildSessionConfig = useCallback(async () => {
     const base = useSystemPrompt
-      ? systemPrompt || DEFAULT_SYSTEM_PROMPT
+      ? settings.systemPrompt.text
       : contextContent || DEFAULT_SYSTEM_PROMPT;
     return {
       stt: await resolveProviderInput(selectedSttProvider, allSttProviders),
       ai: await resolveProviderInput(selectedAIProvider, allAiProviders),
-      systemPrompt: buildEnhancedSystemPrompt(base),
+      systemPrompt: buildEnhancedSystemPrompt(base, settings),
       attachedFiles,
     };
   }, [
@@ -406,25 +366,16 @@ export function useSystemAudio() {
     selectedAIProvider,
     allAiProviders,
     useSystemPrompt,
-    systemPrompt,
+    settings,
     contextContent,
     attachedFiles,
   ]);
 
   const startBackend = useCallback(
-    async (cfg: VadConfig) => {
+    async () => {
       const events = new Channel<TurnEvent>();
       events.onmessage = (e) => onTurnRef.current(e);
       await invoke("start_system_audio_capture", {
-        vadConfig: cfg,
-        deviceId:
-          selectedAudioDevices.output.id !== "default"
-            ? selectedAudioDevices.output.id
-            : null,
-        micDeviceId:
-          selectedAudioDevices.input.id !== "default"
-            ? selectedAudioDevices.input.id
-            : null,
         session: {
           config: await buildSessionConfig(),
           history: conversationRef.current.messages.map(({ role, content }) => ({
@@ -436,11 +387,7 @@ export function useSystemAudio() {
         events,
       });
     },
-    [
-      buildSessionConfig,
-      selectedAudioDevices.output.id,
-      selectedAudioDevices.input.id,
-    ]
+    [buildSessionConfig]
   );
 
   useEffect(() => {
@@ -452,30 +399,17 @@ export function useSystemAudio() {
       .catch((err) => setError(`Failed to update session: ${err}`));
   }, [buildSessionConfig]);
 
-  // Context management functions
   const saveContextSettings = useCallback(
-    (usePrompt: boolean, content: string) => {
-      try {
-        const contextSettings = {
-          useSystemPrompt: usePrompt,
-          contextContent: content,
-        };
-        safeLocalStorage.setItem(
-          STORAGE_KEYS.SYSTEM_AUDIO_CONTEXT,
-          JSON.stringify(contextSettings)
-        );
-      } catch (error) {
-        setError(`Failed to save context settings: ${error}`);
-      }
-    },
-    []
+    (usePrompt: boolean, content: string) =>
+      setSetting({
+        key: "systemAudioContext",
+        value: { useSystemPrompt: usePrompt, content },
+      }).catch((error) => setError(`Failed to save context settings: ${error}`)),
+    [setSetting]
   );
 
   const updateUseSystemPrompt = useCallback(
-    (value: boolean) => {
-      setUseSystemPrompt(value);
-      saveContextSettings(value, contextContent);
-    },
+    (value: boolean) => saveContextSettings(value, contextContent),
     [contextContent, saveContextSettings]
   );
 
@@ -554,7 +488,6 @@ export function useSystemAudio() {
         return;
       }
 
-      if (!vadConfig) throw new Error("VAD config is still loading");
       const isContinuous = !vadConfig.enabled;
 
       resetConversation();
@@ -568,7 +501,7 @@ export function useSystemAudio() {
       setIsRecordingInContinuousMode(false);
 
       await invoke<string>("stop_system_audio_capture");
-      await startBackend(vadConfig);
+      await startBackend();
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err);
       setError(errorMessage);
@@ -675,28 +608,25 @@ export function useSystemAudio() {
     setIsProcessing(false);
     setIsAIProcessing(false);
     setIsPopoverOpen(false);
-    setUseSystemPrompt(true);
     // Rust holds the session memory it was started with.
-    if (capturing && vadConfig) {
+    if (capturing) {
       try {
         await invoke("stop_system_audio_capture");
         setIsRecordingInContinuousMode(false);
         setRecordingProgress(0);
-        await startBackend(vadConfig);
+        await startBackend();
       } catch (err) {
         setError(`Failed to restart capture: ${err}`);
       }
     }
-  }, [resetConversation, capturing, vadConfig, startBackend]);
+  }, [resetConversation, capturing, startBackend]);
 
   // Update VAD configuration
   const updateVadConfiguration = useCallback(
     async (config: VadConfig) => {
       try {
-        await invoke("update_vad_config", { config });
-        const modeChanged = config.enabled !== vadConfig?.enabled;
-        setVadConfig(config);
-        safeLocalStorage.setItem("vad_config_v2", JSON.stringify(config));
+        const modeChanged = config.enabled !== vadConfig.enabled;
+        await setSetting({ key: "vad", value: config });
 
         // The mode picks the capture shape (mic + segmenters vs recorder), so it needs a restart.
         if (modeChanged && capturing) {
@@ -704,35 +634,28 @@ export function useSystemAudio() {
           setIsRecordingInContinuousMode(false);
           setRecordingProgress(0);
           setVadMetrics(null);
-          await startBackend(config);
+          await startBackend();
         }
       } catch (error) {
         setError(`Failed to update VAD config: ${error}`);
       }
     },
-    [vadConfig?.enabled, capturing, startBackend]
+    [vadConfig.enabled, capturing, startBackend, setSetting]
   );
 
   const resetVadConfig = useCallback(async () => {
     try {
-      const defaults = await invoke<VadConfig>("default_vad_config");
-      if (!vadConfig) throw new Error("VAD config is still loading");
-      await updateVadConfiguration({ ...defaults, enabled: vadConfig.enabled });
+      const defaults = await invoke<Settings>("default_settings");
+      await updateVadConfiguration({ ...defaults.vad, enabled: vadConfig.enabled });
     } catch (error) {
       setError(`Failed to reset VAD config: ${error}`);
     }
   }, [vadConfig, updateVadConfiguration]);
 
-  // Explicit calibration: stop capturing if needed, sample ambient audio,
-  // bake the resulting thresholds into vadConfig (which persists via the
-  // existing localStorage save in updateVadConfiguration).
+  // Explicit calibration: stop capturing if needed, sample ambient audio, store the thresholds.
   const calibrateVad = useCallback(
     async (durationSecs: number = 3) => {
       if (isCalibrating) return;
-      if (!vadConfig) {
-        setCalibrationError("VAD config is still loading");
-        return;
-      }
       setCalibrationError("");
       setIsCalibrating(true);
       const wasCapturing = capturing;
@@ -752,14 +675,9 @@ export function useSystemAudio() {
           }
         }
 
-        const deviceId =
-          selectedAudioDevices.output.id !== "default"
-            ? selectedAudioDevices.output.id
-            : null;
-
         const result = await invoke<VadCalibration>(
           "calibrate_vad_thresholds",
-          { durationSecs, deviceId }
+          { durationSecs }
         );
 
         setLastCalibration(result);
@@ -774,7 +692,7 @@ export function useSystemAudio() {
         if (wasCapturing) {
           try {
             setCapturing(true);
-            await startBackend(calibrated);
+            await startBackend();
           } catch (e) {
             setError(
               `Calibration applied but restarting capture failed: ${e instanceof Error ? e.message : String(e)}`
@@ -788,12 +706,12 @@ export function useSystemAudio() {
         setIsCalibrating(false);
       }
     },
-    [isCalibrating, capturing, selectedAudioDevices.output.id, updateVadConfiguration, vadConfig, startBackend]
+    [isCalibrating, capturing, updateVadConfiguration, vadConfig, startBackend]
   );
 
   useEffect(() => {
-    if (capturing && vadConfig) setIsContinuousMode(!vadConfig.enabled);
-  }, [vadConfig?.enabled, capturing]);
+    if (capturing) setIsContinuousMode(!vadConfig.enabled);
+  }, [vadConfig.enabled, capturing]);
 
   // Keyboard arrow key support for scrolling (local shortcut)
   useEffect(() => {

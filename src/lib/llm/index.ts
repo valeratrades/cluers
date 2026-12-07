@@ -3,14 +3,13 @@
 // polling. Cancellation is by per-request UUID via `cancelChat`.
 
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { AttachedFile, ProviderKind, TYPE_PROVIDER } from "@/types";
+import type { AttachedFile, ProviderKind, Settings, TYPE_PROVIDER } from "@/types";
 import { shouldUsePluelyAPI } from "@/lib/functions/pluely.api";
 import { MARKDOWN_FORMATTING_INSTRUCTIONS } from "@/config/constants";
 import {
   RESPONSE_LENGTHS,
   LANGUAGES,
 } from "@/lib/response-settings.constants";
-import { getResponseSettings } from "@/lib/storage/response-settings.storage";
 
 /**
  * Combine the user's base system prompt with the user's response-style
@@ -18,8 +17,10 @@ import { getResponseSettings } from "@/lib/storage/response-settings.storage";
  * is the JS-side preface that's always prepended before reaching the
  * Rust streaming engine — Rust treats whatever JS passes as opaque.
  */
-export function buildEnhancedSystemPrompt(baseSystemPrompt?: string): string {
-  const responseSettings = getResponseSettings();
+export function buildEnhancedSystemPrompt(
+  baseSystemPrompt: string,
+  responseSettings: Pick<Settings, "responseLength" | "language">
+): string {
   const prompts: string[] = [];
 
   if (baseSystemPrompt) {

@@ -6,23 +6,15 @@ import {
   deleteSystemPrompt,
 } from "@/lib/database";
 import type { SystemPrompt } from "@/types";
-import { DEFAULT_SYSTEM_PROMPT, STORAGE_KEYS } from "@/config";
 import { safeLocalStorage } from "@/lib";
 import { useApp } from "@/contexts";
 
 export const useSystemPrompts = () => {
-  const { setSystemPrompt } = useApp();
+  const { settings, setSetting } = useApp();
   const [prompts, setPrompts] = useState<SystemPrompt[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selectedPromptId, setSelectedPromptId] = useState<number | null>(
-    () => {
-      const stored = safeLocalStorage.getItem(
-        STORAGE_KEYS.SELECTED_SYSTEM_PROMPT_ID
-      );
-      return stored ? Number(stored) : null;
-    }
-  );
+  const selectedPromptId = settings.systemPrompt.savedId;
 
   /**
    * Fetch all system prompts from database
@@ -128,54 +120,18 @@ export const useSystemPrompts = () => {
     fetchPrompts();
   }, [fetchPrompts]);
 
-  /**
-   * Load selected prompt on mount and when prompts change
-   */
-  useEffect(() => {
-    if (selectedPromptId && prompts.length > 0) {
-      const selectedPrompt = prompts.find((p) => p.id === selectedPromptId);
-      if (selectedPrompt) {
-        setSystemPrompt(selectedPrompt.prompt);
-      } else {
-        // Selected prompt was deleted, reset to default
-        setSelectedPromptId(null);
-        safeLocalStorage.removeItem(STORAGE_KEYS.SELECTED_SYSTEM_PROMPT_ID);
-        const currentPrompt = safeLocalStorage.getItem(
-          STORAGE_KEYS.SYSTEM_PROMPT
-        );
-        if (!currentPrompt) {
-          setSystemPrompt(DEFAULT_SYSTEM_PROMPT);
-          safeLocalStorage.setItem(
-            STORAGE_KEYS.SYSTEM_PROMPT,
-            DEFAULT_SYSTEM_PROMPT
-          );
-        }
-      }
-    }
-  }, [prompts, selectedPromptId, setSystemPrompt]);
-
-  /**
-   * Handle selecting a prompt
-   */
   const handleSelectPrompt = useCallback(
     (promptId: number) => {
       const selectedPrompt = prompts.find((p) => p.id === promptId);
-      if (selectedPrompt) {
-        setSystemPrompt(selectedPrompt.prompt);
-        setSelectedPromptId(promptId);
-        safeLocalStorage.setItem(
-          STORAGE_KEYS.SYSTEM_PROMPT,
-          selectedPrompt.prompt
-        );
-        safeLocalStorage.setItem(
-          STORAGE_KEYS.SELECTED_SYSTEM_PROMPT_ID,
-          promptId.toString()
-        );
-        // Clear any selected Pluely prompt when user selects their own prompt
-        safeLocalStorage.removeItem("selected_pluely_prompt");
-      }
+      if (!selectedPrompt) return;
+      setSetting({
+        key: "systemPrompt",
+        value: { text: selectedPrompt.prompt, savedId: promptId },
+      }).catch((err) => setError(`Failed to select prompt: ${err}`));
+      // Clear any selected Pluely prompt when user selects their own prompt
+      safeLocalStorage.removeItem("selected_pluely_prompt");
     },
-    [prompts, setSystemPrompt]
+    [prompts, setSetting]
   );
 
   return {
