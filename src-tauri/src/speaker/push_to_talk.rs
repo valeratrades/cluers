@@ -2,7 +2,8 @@
 use super::commands::{normalize_audio_level, samples_to_wav, STT_TIMEOUT};
 use super::vad::calculate_audio_metrics;
 use super::SpeakerInput;
-use crate::llm::commands::ProviderInput;
+use crate::llm::provider::resolve;
+use crate::llm::secrets::ProviderKind;
 use crate::llm::{stt, LlmState};
 use futures_util::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -43,12 +44,10 @@ impl PushToTalk {
 
 /// `Ok(None)`: discarded. `Ok(Some(""))`: the provider heard no speech.
 #[tauri::command]
-#[tracing::instrument(skip_all, fields(stt = %stt.id), err)]
-pub async fn record_push_to_talk(
-    app: AppHandle,
-    stt: ProviderInput,
-    events: Channel<PttEvent>,
-) -> Result<Option<String>, String> {
+#[tracing::instrument(skip_all, err)]
+pub async fn record_push_to_talk(app: AppHandle, events: Channel<PttEvent>) -> Result<Option<String>, String> {
+    let settings = crate::settings::get(&app);
+    resolve(&settings, ProviderKind::Stt).map_err(|e| e.to_string())?; // before the user talks into nothing
     let finish = app.state::<PushToTalk>().register()?;
     let send = |e| {
         events
@@ -56,7 +55,7 @@ pub async fn record_push_to_talk(
             .map_err(|e| format!("Push-to-talk channel closed: {e}"))
     };
     send(PttEvent::Started)?; // finish is accepted from here on
-    let device_id = crate::settings::get(&app).audio_devices.input.map(|d| d.id);
+    let device_id = settings.audio_devices.input.map(|d| d.id);
     let mut mic = SpeakerInput::microphone(device_id)
         .map_err(|e| format!("Failed to access microphone: {e:#}"))?
         .stream();
@@ -77,7 +76,7 @@ pub async fn record_push_to_talk(
     let llm = app.state::<LlmState>();
     tokio::time::timeout(
         STT_TIMEOUT,
-        stt::transcribe(&app, &llm, &stt, &wav, "audio/wav"),
+        stt::transcribe(&app, &llm, &wav, "audio/wav"),
     )
     .await
     .map_err(|_| "Speech transcription timed out (30s)".to_string())?

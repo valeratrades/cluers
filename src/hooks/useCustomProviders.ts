@@ -1,46 +1,61 @@
 import { useState } from "react";
-import { ProviderKind, TYPE_PROVIDER } from "@/types";
+import { Provider, ProviderKind, Providers } from "@/types";
 import { AI_PROVIDERS, SPEECH_TO_TEXT_PROVIDERS } from "@/config";
 import { useApp } from "@/contexts";
-import {
-  getCustomProviders,
-  saveCustomProvider,
-  removeCustomProvider,
-  validateCurl,
-  deleteAllProviderSecrets,
-} from "@/lib";
+import { deleteAllProviderSecrets } from "@/lib";
 
-const EMPTY_FORM: TYPE_PROVIDER = {
-  id: "",
-  streaming: false,
-  responseContentPath: "",
-  isCustom: true,
+type Form = Omit<Provider, "id" | "variables">;
+
+const EMPTY_FORM: Form = {
+  name: "",
   curl: "",
+  responseContentPath: "",
+  streaming: false,
 };
 
+/** The saved providers of `kind`; `save` is rejected with Rust's validation error. */
+export function useProviders(kind: ProviderKind) {
+  const { settings, setSetting } = useApp();
+  return {
+    providers: kind === "ai" ? settings.aiProviders : settings.sttProviders,
+    save: (value: Providers) =>
+      setSetting(
+        kind === "ai"
+          ? { key: "aiProviders", value }
+          : { key: "sttProviders", value }
+      ),
+  };
+}
+
 export function useCustomProviders(kind: ProviderKind) {
-  const { loadData } = useApp();
+  const { providers, save } = useProviders(kind);
   const [showForm, setShowForm] = useState(false);
   const [editingProvider, setEditingProvider] = useState<string | null>(null);
-  const [formData, setFormData] = useState<TYPE_PROVIDER>(EMPTY_FORM);
-  const [errors, setErrors] = useState<{ [key: string]: string }>({});
+  const [formData, setFormData] = useState<Form>(EMPTY_FORM);
+  const [error, setError] = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
 
   const handleEdit = (providerId: string) => {
-    const provider = getCustomProviders(kind).find((p) => p.id === providerId);
-    if (!provider) throw new Error(`unknown custom ${kind} provider: ${providerId}`);
-    setFormData({ ...provider });
+    const provider = providers.saved.find((p) => p.id === providerId);
+    if (!provider) throw new Error(`unknown ${kind} provider: ${providerId}`);
+    const { name, curl, responseContentPath, streaming } = provider;
+    setFormData({ name, curl, responseContentPath, streaming });
     setEditingProvider(providerId);
     setShowForm(!showForm);
-    setErrors({});
+    setError(null);
   };
 
-  const handleAutoFill = (providerId: string) => {
+  const handleAutoFill = (presetId: string) => {
     const presets = kind === "ai" ? AI_PROVIDERS : SPEECH_TO_TEXT_PROVIDERS;
-    const provider = presets.find((p) => p.id === providerId);
-    if (!provider) return;
-    setFormData({ ...provider, isCustom: true });
-    setErrors({});
+    const preset = presets.find((p) => p.id === presetId);
+    if (!preset) throw new Error(`unknown ${kind} preset: ${presetId}`);
+    setFormData({
+      name: preset.id,
+      curl: preset.curl,
+      responseContentPath: preset.responseContentPath,
+      streaming: preset.streaming,
+    });
+    setError(null);
   };
 
   const handleDelete = (providerId: string) => {
@@ -51,53 +66,38 @@ export function useCustomProviders(kind: ProviderKind) {
     if (!deleteConfirm) return;
     // secrets first: a re-added provider with the same id must not inherit them
     await deleteAllProviderSecrets(kind, deleteConfirm);
-    removeCustomProvider(kind, deleteConfirm);
+    await save({
+      saved: providers.saved.filter((p) => p.id !== deleteConfirm),
+      selected: providers.selected === deleteConfirm ? null : providers.selected,
+    });
     setDeleteConfirm(null);
-    loadData();
   };
 
   const cancelDelete = () => {
     setDeleteConfirm(null);
   };
 
-  const handleSave = () => {
-    const newErrors: { [key: string]: string } = {};
-
-    if (!formData.curl.trim()) {
-      newErrors.curl = "Curl command is required";
-    } else {
-      const validation = validateCurl(
-        formData.curl,
-        kind === "ai" ? ["TEXT"] : ["AUDIO"]
-      );
-      if (!validation.isValid) {
-        newErrors.curl = validation.message || "";
-      }
+  const handleSave = async () => {
+    const id = editingProvider ?? `custom-${crypto.randomUUID()}`;
+    const saved = editingProvider
+      ? providers.saved.map((p) => (p.id === id ? { ...p, ...formData } : p))
+      : [...providers.saved, { id, variables: {}, ...formData }];
+    try {
+      await save({ saved, selected: providers.selected ?? id });
+    } catch (e) {
+      setError(String(e));
+      return;
     }
-
-    if (!formData.responseContentPath?.trim()) {
-      newErrors.responseContentPath = "Response content path is required";
-    }
-
-    setErrors(newErrors);
-    if (Object.keys(newErrors).length > 0) return;
-
-    saveCustomProvider(kind, {
-      id: editingProvider ?? "",
-      isCustom: true,
-      curl: formData.curl,
-      streaming: kind === "stt" ? false : formData.streaming,
-      responseContentPath: formData.responseContentPath,
-    });
+    setError(null);
     setEditingProvider(null);
     setShowForm(false);
     setFormData(EMPTY_FORM);
-    loadData();
   };
 
   return {
-    errors,
-    setErrors,
+    providers,
+    error,
+    setError,
     showForm,
     setShowForm,
     editingProvider,

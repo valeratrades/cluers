@@ -83,8 +83,7 @@ renderer ◄─ get_settings / "settings-changed" ──┘           readers: c
   (`{key, value}`, one variant per field) and the load. Adding a field is one line there plus one arm in `apply`
   (exhaustive, so every field states its side effect). TS mirrors it in `src/types/settings.ts`.
 - Storage: one row per field in the SQLite `settings` table (key = field name, JSON value). An absent row is the
-  field's default; an unparsable one fails startup. Other keys there (`pluely_selected_model`) are not settings.
-- `set` holds the store mutex across apply, persist and emit, so writers serialize; a change is stored only if it
+  field's default; an unparsable one fails startup.- `set` holds the store mutex across apply, persist and emit, so writers serialize; a change is stored only if it
   applied (an unregistrable shortcut set or a refused autostart is rejected whole).
 - Startup applies the stored values before any webview: shortcuts, autostart (synced to the setting every start),
   always-on-top, app icon. Shortcut and autostart failures depend on the environment, so they are logged, not
@@ -92,7 +91,12 @@ renderer ◄─ get_settings / "settings-changed" ──┘           readers: c
 - The pre-Rust localStorage keys are read once by the main window (`src/lib/settings.ts`), sent through
   `import_settings` (stored without apply, then applied like at startup) and deleted.
 - `system_prompt.saved_id` follows the `system_prompts` row: editing it updates the text, deleting it clears the id.
-- Stays in localStorage (only the UI reads it): cursor type, auto-scroll, theme, quick actions, providers.
+- Providers: `aiProviders` / `sttProviders` are `{saved, selected}`, written whole and checked by
+  `Providers::validate` (curl parses, has its `{{TEXT}}` / `{{AUDIO}}` slot, unique ids, saved selection).
+  Variables are per provider; secrets stay in the keychain. TS presets only autofill the form, whose method, URL and
+  variable names come from `provider_template(curl)`. `supportsImages` is derived in the renderer (selected
+  provider's `{{IMAGE}}` slot, or the `pluelySelectedModel` modality).
+- Stays in localStorage (only the UI reads it): cursor type, auto-scroll, theme, quick actions.
 
 ## `src-tauri/src/llm/` — LLM streaming + provider secrets
 
@@ -107,7 +111,7 @@ src-tauri/src/llm/
 ├── mod.rs           LlmState (reqwest::Client + cancel registry); LlmError
 ├── commands.rs      #[tauri::command] surface
 ├── secrets.rs       keyring-rs wrappers + `Secrets` write-through cache
-├── provider.rs      curl parsing, variable substitution, message builder
+├── provider.rs      Provider/Providers + `resolve`, curl parsing, variable substitution, message builder
 ├── stream.rs        SSE chunking and `responseContentPath` extraction
 ├── stt.rs           `stt::transcribe`: Pluely-hosted or custom curl template (-F / --data-binary / -d)
 ├── claude_account.rs `{{CLAUDE_ACCOUNT_TOKEN}}`: the device's current Claude login
@@ -138,10 +142,10 @@ src-tauri/src/llm/
   the base (chat: `systemPrompt`; capture: it or the capture's own context), then the response length,
   language and formatting rules, and for a capture the SKIP rule. The renderer sends none, so a settings
   change reaches the next answer of a live capture.
-- **One command for both paths.** Pluely-hosted vs custom is an
-  internal branch on `provider.is_pluely_hosted`; the renderer doesn't
-  pick a transport. STT mirrors this: every caller goes through
-  `stt::transcribe`; there is no STT command, the renderer never holds audio.
+- **Provider**: every call resolves it from the settings (`provider::resolve`): Pluely-hosted when
+  `pluelyApiEnabled`, else the selected saved provider of that kind. Nothing provider-shaped crosses IPC;
+  a capture resolves per turn, so a change reaches its next answer. STT mirrors this: every caller goes
+  through `stt::transcribe`; there is no STT command, the renderer never holds audio.
 
 ### Secret storage
 
@@ -155,8 +159,7 @@ libsecret on Linux). One entry per (kind, provider) — built-in ids such as
 | STT provider secrets | `pluely.stt-provider.<provider_id>` | `secrets` | JSON map `{name: value}` |
 
 `Secrets` (in `LlmState`) is a write-through cache, so the keychain is read
-at most once per provider per run. The Pluely `selected_model` is a
-preference and lives in the SQLite `settings` table. The JS surface is
+at most once per provider per run. The JS surface is
 set / list-names / delete / delete-all, each scoped by `kind: "ai" | "stt"`;
 secret values are never exposed to the renderer.
 

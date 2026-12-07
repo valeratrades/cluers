@@ -9,9 +9,9 @@ export const Audio = ({
   setMicOpen,
   submit,
 }: UseCompletionReturn) => {
-  const { selectedSttProvider, settings } = useApp();
+  const { settings } = useApp();
 
-  const configured = settings.pluelyApiEnabled || !!selectedSttProvider.provider;
+  const configured = settings.pluelyApiEnabled || settings.sttProviders.selected !== null;
   const recording = micOpen && configured;
   const keepRecording = (e: Event) => recording && e.preventDefault(); // only Stop or Esc end a recording
 

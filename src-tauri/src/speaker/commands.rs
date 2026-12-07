@@ -1,7 +1,8 @@
 // Pluely AI Speech Detection, and capture system audio (speaker output) as a stream of f32 samples.
 use crate::db::schema::AttachedFile;
-use crate::llm::commands::{complete, Chat, ProviderInput};
-use crate::llm::provider::HistoryMessage;
+use crate::llm::commands::{complete, Chat};
+use crate::llm::provider::{resolve, HistoryMessage};
+use crate::llm::secrets::ProviderKind;
 use crate::llm::{stt, LlmError, LlmState};
 use crate::speaker::turn::{Input, Output, Speaker, TurnEvent, Turns, SKIP_WORDS};
 use crate::speaker::vad::{
@@ -51,8 +52,6 @@ pub struct VadCalibration {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionConfig {
-    stt: ProviderInput,
-    ai: ProviderInput,
     attached_files: Vec<AttachedFile>,
 }
 
@@ -98,16 +97,17 @@ pub(crate) struct Capture {
 }
 
 #[tauri::command]
-#[tracing::instrument(skip_all, fields(
-    stt = %session.config.stt.id,
-    ai = %session.config.ai.id,
-), err)]
+#[tracing::instrument(skip_all, err)]
 pub async fn start_system_audio_capture(
     app: AppHandle,
     session: Session,
     events: Channel<TurnEvent>,
 ) -> Result<(), String> {
     let settings = crate::settings::get(&app);
+    for kind in [ProviderKind::Stt, ProviderKind::Ai] {
+        let route = resolve(&settings, kind).map_err(|e| e.to_string())?; // resolved again per use, so a change applies next turn
+        tracing::info!(?kind, provider = route.id(), "capture provider");
+    }
     let vad_config = settings.vad;
     let device_id = settings.audio_devices.output.map(|d| d.id);
     let mic_device_id = settings.audio_devices.input.map(|d| d.id);
@@ -468,12 +468,11 @@ async fn drive(
                             VadEvent::Segment { samples, start_ms, end_ms } => {
                                 if speaker == Speaker::Interviewer {
                                     let wav = samples_to_wav(sr, &normalize_audio_level(&samples, 0.1));
-                                    let provider = config.stt.clone();
                                     transcripts.push(
                                         async move {
                                             let text = match tokio::time::timeout(
                                                 STT_TIMEOUT,
-                                                stt::transcribe(app, llm, &provider, &wav, "audio/wav"),
+                                                stt::transcribe(app, llm, &wav, "audio/wav"),
                                             )
                                             .await
                                             {
@@ -547,7 +546,6 @@ async fn drive(
                         asked += 1;
                         tracing::info!(turn = asked, chars = message.len(), history = history.len(), "ask");
                         let chat = Chat {
-                            provider: config.ai.clone(),
                             message,
                             history,
                             attached_files: config.attached_files.clone(),

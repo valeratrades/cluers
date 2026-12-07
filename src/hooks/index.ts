@@ -3,7 +3,6 @@ export * from "./useCompletion";
 export * from "./useChatCompletion";
 export * from "./useWindow";
 export * from "./useCustomProviders";
-export * from "./useSettings";
 export * from "./useGlobalShortcuts";
 export * from "./useSystemAudio";
 export * from "./useHistory";

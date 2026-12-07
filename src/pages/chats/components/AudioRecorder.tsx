@@ -1,8 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components";
-import { resolveProviderInput } from "@/lib/llm";
-import { useApp } from "@/contexts";
 import { StopCircle, Send } from "lucide-react";
 
 interface AudioRecorderProps {
@@ -19,7 +17,6 @@ export const AudioRecorder = ({
   onTranscriptionComplete,
   onCancel,
 }: AudioRecorderProps) => {
-  const { selectedSttProvider, allSttProviders } = useApp();
   const [started, setStarted] = useState(false);
   const [level, setLevel] = useState(0);
   const [isTranscribing, setIsTranscribing] = useState(false);
@@ -48,11 +45,7 @@ export const AudioRecorder = ({
     };
 
     (async () => {
-      const stt = await resolveProviderInput(selectedSttProvider, allSttProviders);
-      const text = await invoke<string | null>("record_push_to_talk", {
-        stt,
-        events,
-      });
+      const text = await invoke<string | null>("record_push_to_talk", { events });
       if (!mounted || text === null) return;
       if (!text.trim()) throw new Error("No speech recognized");
       onTranscriptionComplete(text);

@@ -1,14 +1,5 @@
-import {
-  AI_PROVIDERS,
-  SPEECH_TO_TEXT_PROVIDERS,
-  STORAGE_KEYS,
-} from "@/config";
-import {
-  getPlatform,
-  safeLocalStorage,
-  pluelySelectedModelGet,
-} from "@/lib";
-import { getCustomProviders, migrateSttLegacyStorage } from "@/lib/storage";
+import { STORAGE_KEYS } from "@/config";
+import { getPlatform, safeLocalStorage } from "@/lib";
 import { importLegacySettings } from "@/lib/settings";
 import {
   AttachedFile,
@@ -16,7 +7,6 @@ import {
   IContextType,
   SettingChange,
   Settings,
-  TYPE_PROVIDER,
 } from "@/types";
 import { MAX_FILES } from "@/config";
 import { invoke } from "@tauri-apps/api/core";
@@ -44,32 +34,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     []
   );
 
-  // AI Providers
-  const [customAiProviders, setCustomAiProviders] = useState<TYPE_PROVIDER[]>(
-    []
-  );
-  const [selectedAIProvider, setSelectedAIProvider] = useState<{
-    provider: string;
-    variables: Record<string, string>;
-  }>({
-    provider: "",
-    variables: {},
-  });
-
-  // STT Providers
-  const [customSttProviders, setCustomSttProviders] = useState<TYPE_PROVIDER[]>(
-    []
-  );
-  const [selectedSttProvider, setSelectedSttProvider] = useState<{
-    provider: string;
-    variables: Record<string, string>;
-  }>({
-    provider: "",
-    variables: {},
-  });
-  const [sttMigrationError, setSttMigrationError] = useState<string | null>(
-    null
-  );
   // rethrown during render so the root error boundary shows it
   const [fatal, setFatal] = useState<Error | null>(null);
 
@@ -170,32 +134,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     [attachedFiles.length, addAttachedFile]
   );
 
-  // Function to load AI and STT providers from storage
-  const loadData = () => {
-    try {
-      setCustomAiProviders(getCustomProviders("ai"));
-      setCustomSttProviders(getCustomProviders("stt"));
-    } catch (e) {
-      setFatal(e as Error);
-    }
-
-    // Load selected AI provider
-    const savedSelectedAi = safeLocalStorage.getItem(
-      STORAGE_KEYS.SELECTED_AI_PROVIDER
-    );
-    if (savedSelectedAi) {
-      setSelectedAIProvider(JSON.parse(savedSelectedAi));
-    }
-
-    // Load selected STT provider
-    const savedSelectedStt = safeLocalStorage.getItem(
-      STORAGE_KEYS.SELECTED_STT_PROVIDER
-    );
-    if (savedSelectedStt) {
-      setSelectedSttProvider(JSON.parse(savedSelectedStt));
-    }
-  };
-
   const updateCursor = (type: CursorType) => {
     try {
       const currentWindow = getCurrentWindow();
@@ -223,10 +161,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
 
   // Load data on mount
   useEffect(() => {
-    loadData();
-    migrateSttLegacyStorage().then(loadData, (e) =>
-      setSttMigrationError(String(e))
-    );
     updateCursor(cursorType);
   }, []);
 
@@ -256,108 +190,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         setCursorTypeState(e.newValue as CursorType);
         updateCursor(e.newValue as CursorType);
       }
-      if (
-        e.key === STORAGE_KEYS.CUSTOM_AI_PROVIDERS ||
-        e.key === STORAGE_KEYS.SELECTED_AI_PROVIDER ||
-        e.key === STORAGE_KEYS.CUSTOM_SPEECH_PROVIDERS ||
-        e.key === STORAGE_KEYS.SELECTED_STT_PROVIDER
-      ) {
-        loadData();
-      }
     };
     window.addEventListener("storage", handleStorageChange);
     return () => window.removeEventListener("storage", handleStorageChange);
   }, []);
-
-  // Check if the current AI provider/model supports images
-  useEffect(() => {
-    if (!settings) return;
-    const imageSupport = async () => {
-      if (settings.pluelyApiEnabled) {
-        const model = await pluelySelectedModelGet();
-        return model?.modality?.includes("image") ?? false;
-      }
-      const provider = allAiProviders.find(
-        (p) => p.id === selectedAIProvider.provider
-      );
-      return provider ? provider.curl.includes("{{IMAGE}}") : true;
-    };
-    imageSupport()
-      .catch(() => false) // the Pluely model lookup failed: treat as text-only, as before
-      .then((value) =>
-        value === settings.supportsImages
-          ? undefined
-          : setSetting({ key: "supportsImages", value })
-      )
-      .catch((e) => console.error("Failed to store image support:", e));
-  }, [settings?.pluelyApiEnabled, selectedAIProvider.provider]);
-
-  // Sync selected AI to localStorage
-  useEffect(() => {
-    if (selectedAIProvider.provider) {
-      safeLocalStorage.setItem(
-        STORAGE_KEYS.SELECTED_AI_PROVIDER,
-        JSON.stringify(selectedAIProvider)
-      );
-    }
-  }, [selectedAIProvider]);
-
-  // Sync selected STT to localStorage
-  useEffect(() => {
-    if (selectedSttProvider.provider) {
-      safeLocalStorage.setItem(
-        STORAGE_KEYS.SELECTED_STT_PROVIDER,
-        JSON.stringify(selectedSttProvider)
-      );
-    }
-  }, [selectedSttProvider]);
-
-  // Computed all AI providers
-  const allAiProviders: TYPE_PROVIDER[] = [
-    ...AI_PROVIDERS,
-    ...customAiProviders,
-  ];
-
-  // Computed all STT providers
-  const allSttProviders: TYPE_PROVIDER[] = [
-    ...SPEECH_TO_TEXT_PROVIDERS,
-    ...customSttProviders,
-  ];
-
-  const onSetSelectedAIProvider = ({
-    provider,
-    variables,
-  }: {
-    provider: string;
-    variables: Record<string, string>;
-  }) => {
-    if (provider && !allAiProviders.some((p) => p.id === provider)) {
-      console.warn(`Invalid AI provider ID: ${provider}`);
-      return;
-    }
-
-    setSelectedAIProvider((prev) => ({
-      ...prev,
-      provider,
-      variables,
-    }));
-  };
-
-  // Setter for selected STT with validation
-  const onSetSelectedSttProvider = ({
-    provider,
-    variables,
-  }: {
-    provider: string;
-    variables: Record<string, string>;
-  }) => {
-    if (provider && !allSttProviders.some((p) => p.id === provider)) {
-      console.warn(`Invalid STT provider ID: ${provider}`);
-      return;
-    }
-
-    setSelectedSttProvider((prev) => ({ ...prev, provider, variables }));
-  };
 
   const setCursorType = (type: CursorType) => {
     setCursorTypeState(type);
@@ -368,19 +204,16 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   if (fatal) throw fatal;
   if (!settings) return null;
 
+  const ai = settings.aiProviders;
+  const selectedAi = ai.saved.find((p) => p.id === ai.selected);
+  const supportsImages = settings.pluelyApiEnabled
+    ? settings.pluelySelectedModel?.modality.includes("image") ?? false
+    : selectedAi?.curl.includes("{{IMAGE}}") ?? false;
+
   const value: IContextType = {
     settings,
     setSetting,
-    allAiProviders,
-    customAiProviders,
-    selectedAIProvider,
-    onSetSelectedAIProvider,
-    allSttProviders,
-    customSttProviders,
-    selectedSttProvider,
-    onSetSelectedSttProvider,
-    sttMigrationError,
-    loadData,
+    supportsImages,
     hasActiveLicense,
     setHasActiveLicense,
     cursorType,

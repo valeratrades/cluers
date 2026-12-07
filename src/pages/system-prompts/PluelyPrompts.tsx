@@ -15,7 +15,7 @@ import {
   ClockIcon,
 } from "lucide-react";
 import { useApp } from "@/contexts";
-import { safeLocalStorage, pluelySelectedModelSet } from "@/lib";
+import { safeLocalStorage } from "@/lib";
 import moment from "moment";
 
 interface PluelyPrompt {
@@ -128,14 +128,7 @@ export const PluelyPrompts = () => {
       );
 
       if (matchingModel) {
-        // Update supportsImages based on model modality
-        if (settings.pluelyApiEnabled) {
-          const hasImageSupport =
-            matchingModel.modality?.includes("image") ?? false;
-          await setSetting({ key: "supportsImages", value: hasImageSupport });
-        }
-
-        await pluelySelectedModelSet(matchingModel);
+        await setSetting({ key: "pluelySelectedModel", value: matchingModel });
       }
     } catch (error) {
       console.error("Failed to select Pluely prompt:", error);

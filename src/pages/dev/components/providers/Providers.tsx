@@ -1,6 +1,6 @@
-import { Button, Header, Input, Selection, TextInput } from "@/components";
-import { ProviderKind, TYPE_PROVIDER } from "@/types";
-import curl2Json, { ResultJSON } from "@bany/curl-to-json";
+import { Button, Header, Input, Selection } from "@/components";
+import { ProviderKind } from "@/types";
+import { invoke } from "@tauri-apps/api/core";
 import { KeyIcon, TrashIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
@@ -8,60 +8,71 @@ import {
   deleteProviderSecret,
   listProviderSecretNames,
 } from "@/lib";
+import { useProviders } from "@/hooks";
 
-type Selected = { provider: string; variables: Record<string, string> };
-
-export interface ProviderView {
-  kind: ProviderKind;
-  providers: TYPE_PROVIDER[];
-  selected: Selected;
-  onSelect: (selected: Selected) => void;
-  variables: { key: string; value: string }[];
+/** Mirrors `commands::Template`. */
+interface Template {
+  method: string;
+  url: string;
+  variables: string[];
 }
 
-export const Providers = ({
-  kind,
-  providers,
-  selected,
-  onSelect,
-  variables,
-}: ProviderView) => {
+/** Local while typing: a store write per keystroke would race the `settings-changed` echo. */
+const VariableInput = ({
+  value,
+  placeholder,
+  onCommit,
+}: {
+  value: string;
+  placeholder: string;
+  onCommit: (value: string) => void;
+}) => {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  return (
+    <Input
+      placeholder={placeholder}
+      value={draft}
+      onChange={(v) => setDraft(typeof v === "string" ? v : v.target.value)}
+      onBlur={() => draft !== value && onCommit(draft)}
+      className="h-11 border-1 border-input/50 focus:border-primary/50 transition-colors"
+    />
+  );
+};
+
+export const Providers = ({ kind }: { kind: ProviderKind }) => {
   const label = kind === "ai" ? "AI" : "STT";
-  const [localSelectedProvider, setLocalSelectedProvider] =
-    useState<ResultJSON | null>(null);
+  const { providers, save } = useProviders(kind);
+  const selected = providers.saved.find((p) => p.id === providers.selected);
+  const [template, setTemplate] = useState<Template | null>(null);
   // The secret value lives in the OS keychain and is never read back into JS.
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [apiKeyStored, setApiKeyStored] = useState(false);
   const [keyError, setKeyError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (selected?.provider) {
-      const provider = providers?.find((p) => p?.id === selected?.provider);
-      if (provider) {
-        setLocalSelectedProvider(curl2Json(provider?.curl) as ResultJSON);
-      }
-    }
-  }, [selected?.provider]);
+    setTemplate(null);
+    if (!selected) return;
+    invoke<Template>("provider_template", { curl: selected.curl }).then(
+      setTemplate,
+      (e) => setError(String(e))
+    );
+  }, [selected?.curl]);
 
   useEffect(() => {
     setApiKeyInput("");
     setApiKeyStored(false);
     setKeyError(null);
-    if (!selected?.provider) return;
-    listProviderSecretNames(kind, selected.provider)
-      .then((names) =>
-        setApiKeyStored(names.map((n) => n.toUpperCase()).includes("API_KEY"))
-      )
+    if (!selected) return;
+    listProviderSecretNames(kind, selected.id)
+      .then((names) => setApiKeyStored(names.includes("API_KEY")))
       .catch((e) => setKeyError(String(e)));
-  }, [kind, selected?.provider]);
-
-  const findKeyAndValue = (key: string) => {
-    return variables?.find((v) => v?.key === key);
-  };
+  }, [kind, selected?.id]);
 
   const submitApiKey = () => {
-    if (!selected?.provider || !apiKeyInput.trim()) return;
-    setProviderSecret(kind, selected.provider, "API_KEY", apiKeyInput.trim())
+    if (!selected || !apiKeyInput.trim()) return;
+    setProviderSecret(kind, selected.id, "API_KEY", apiKeyInput.trim())
       .then(() => {
         setApiKeyInput("");
         setApiKeyStored(true);
@@ -71,8 +82,8 @@ export const Providers = ({
   };
 
   const clearApiKey = () => {
-    if (!selected?.provider) return;
-    deleteProviderSecret(kind, selected.provider, "API_KEY")
+    if (!selected) return;
+    deleteProviderSecret(kind, selected.id, "API_KEY")
       .then(() => {
         setApiKeyInput("");
         setApiKeyStored(false);
@@ -81,10 +92,18 @@ export const Providers = ({
       .catch((e) => setKeyError(String(e)));
   };
 
-  const providerName = providers?.find((p) => p?.id === selected?.provider)
-    ?.isCustom
-    ? "Custom Provider"
-    : selected?.provider;
+  const setVariable = (name: string, value: string) =>
+    save({
+      ...providers,
+      saved: providers.saved.map((p) =>
+        p.id === selected?.id
+          ? { ...p, variables: { ...p.variables, [name]: value } }
+          : p
+      ),
+    }).catch((e) => setError(String(e)));
+
+  const providerName = selected?.name;
+  const hasApiKey = template?.variables.includes("API_KEY");
 
   return (
     <div className="space-y-3">
@@ -94,34 +113,26 @@ export const Providers = ({
           description={`Select your preferred ${label} service provider or custom providers to get started.`}
         />
         <Selection
-          selected={selected?.provider}
-          options={providers?.map((provider) => {
-            const json = curl2Json(provider?.curl);
-            return {
-              label: provider?.isCustom
-                ? json?.url || "Custom Provider"
-                : provider?.id || "Custom Provider",
-              value: provider?.id || "Custom Provider",
-              isCustom: provider?.isCustom,
-            };
-          })}
+          selected={providers.selected ?? undefined}
+          options={providers.saved.map((p) => ({ label: p.name, value: p.id }))}
           placeholder={`Choose your ${label} provider`}
-          onChange={(value) => {
-            onSelect({ provider: value, variables: {} });
-          }}
+          onChange={(value: string) =>
+            save({ ...providers, selected: value }).catch((e) =>
+              setError(String(e))
+            )
+          }
         />
+        {error && <p className="text-xs text-red-500">{error}</p>}
       </div>
 
-      {localSelectedProvider ? (
+      {template ? (
         <Header
-          title={`Method: ${
-            localSelectedProvider?.method || "Invalid"
-          }, Endpoint: ${localSelectedProvider?.url || "Invalid"}`}
+          title={`Method: ${template.method}, Endpoint: ${template.url}`}
           description={`If you want to use different url or method, you can always create a custom provider.`}
         />
       ) : null}
 
-      {findKeyAndValue("api_key") ? (
+      {hasApiKey ? (
         <div className="space-y-2">
           <Header
             title="API Key"
@@ -175,34 +186,25 @@ export const Providers = ({
       ) : null}
 
       <div className="space-y-4 mt-2">
-        {variables
-          .filter(
-            (variable) => variable.key !== findKeyAndValue("api_key")?.key
-          )
-          .map((variable) => (
-            <div className="space-y-1" key={variable?.key}>
-              <Header
-                title={variable?.value || ""}
-                description={`add your preferred ${variable?.key?.replace(
-                  /_/g,
-                  " "
-                )} for ${providerName}`}
-              />
-              <TextInput
-                placeholder={`Enter ${providerName} ${
-                  variable?.key?.replace(/_/g, " ") || "value"
-                }`}
-                value={selected?.variables?.[variable.key] || ""}
-                onChange={(value) => {
-                  if (!variable?.key || !selected) return;
-                  onSelect({
-                    ...selected,
-                    variables: { ...selected.variables, [variable.key]: value },
-                  });
-                }}
-              />
-            </div>
-          ))}
+        {selected &&
+          template?.variables
+            .filter((name) => name !== "API_KEY")
+            .map((name) => {
+              const words = name.toLowerCase().replace(/_/g, " ");
+              return (
+                <div className="space-y-1" key={name}>
+                  <Header
+                    title={name}
+                    description={`add your preferred ${words} for ${providerName}`}
+                  />
+                  <VariableInput
+                    placeholder={`Enter ${providerName} ${words}`}
+                    value={selected.variables[name] ?? ""}
+                    onCommit={(value) => setVariable(name, value)}
+                  />
+                </div>
+              );
+            })}
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { cancelChat, generateRequestId, resolveProviderInput, streamChat, type StreamChatRequest } from "@/lib";
+import { cancelChat, generateRequestId, streamChat, type StreamChatRequest } from "@/lib";
 import { jsLog } from "@/lib/log";
 import { useApp } from "@/contexts";
 
@@ -20,7 +20,7 @@ export type Screenshots =
 
 /** The Rust-held screenshot state. `take` shoots, then `ask`s `SCREENSHOT_PROMPT`. */
 export function useScreenshots(ask: (prompt: string) => unknown) {
-  const { selectedAIProvider, allAiProviders } = useApp();
+  const { settings } = useApp();
   const [state, setState] = useState<Screenshots | null>(null);
   const [providerError, setProviderError] = useState<string | null>(null);
   const [takeError, setTakeError] = useState<string | null>(null);
@@ -43,9 +43,7 @@ export function useScreenshots(ask: (prompt: string) => unknown) {
   useEffect(() => {
     if (!on) return setProviderError(null);
     let live = true;
-    resolveProviderInput(selectedAIProvider, allAiProviders)
-      .then((provider) => invoke("check_screenshot_provider", { provider }))
-      .then(
+    invoke("check_screenshot_provider").then(
         () => live && setProviderError(null),
         (e) => {
           if (!live) return;
@@ -56,7 +54,7 @@ export function useScreenshots(ask: (prompt: string) => unknown) {
     return () => {
       live = false;
     };
-  }, [on, selectedAIProvider, allAiProviders]);
+  }, [on, settings.aiProviders, settings.pluelyApiEnabled]);
 
   const take = useCallback(async (monitor?: string) => {
     setTaking(true);

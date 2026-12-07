@@ -8,10 +8,10 @@
 //!   `oneshot::Receiver` whose `Sender` lives in `LlmState` keyed by
 //!   `request_id`; dropping the stream future cancels it. Duplicate
 //!   in-flight ids are rejected; cancel is idempotent.
+//! - Which provider answers is resolved from the settings store per call
+//!   (`provider::resolve`); the renderer never sends one.
 //! - Custom-provider secrets (API keys etc.) live in the OS keychain via
-//!   `secrets.rs`. Non-secret preferences such as the Pluely-hosted
-//!   `selected_model` live in the SQLite `settings` table — the keychain is
-//!   never on the hot path of the Pluely chat/STT flow.
+//!   `secrets.rs`; everything else about a provider is a setting.
 
 mod claude_account;
 pub mod commands;
@@ -74,6 +74,8 @@ pub enum LlmError {
     DuplicateRequestId(String),
     #[error("cancelled")]
     Cancelled,
+    #[error("no {} provider selected", match .0 { secrets::ProviderKind::Ai => "AI", secrets::ProviderKind::Stt => "STT" })]
+    NoProvider(secrets::ProviderKind),
     #[error("claude account: {0}")]
     ClaudeAccount(String),
     #[error("provider {0} cannot take screenshots: it needs an Anthropic Messages template (…/v1/messages) with an {{{{IMAGE}}}} slot")]

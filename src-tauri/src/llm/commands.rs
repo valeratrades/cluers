@@ -4,11 +4,10 @@
 //! capture task both go through `complete`. Cancellation of `stream_chat` is
 //! per-request via the `cancel_chat` command and the `LlmState` cancel registry.
 
-use crate::db::Db;
 use crate::db::schema::AttachedFile;
+use crate::llm::provider::Route;
 use crate::llm::{pluely, provider, secrets::ProviderKind, LlmError, LlmState, StreamEvent};
-use serde::Deserialize;
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use crate::screenshots::{ScreenshotState, Screenshots};
 use tauri::{AppHandle, Manager, State};
@@ -16,7 +15,6 @@ use tauri::{AppHandle, Manager, State};
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Chat {
-    pub provider: ProviderInput,
     pub message: String,
     #[serde(default)]
     pub history: Vec<provider::HistoryMessage>,
@@ -32,28 +30,10 @@ pub struct StreamChatRequest {
     pub request_id: String,
 }
 
-#[derive(Debug, Deserialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderInput {
-    pub id: String,
-    #[serde(default)]
-    pub curl: String,
-    #[serde(default)]
-    pub response_content_path: String,
-    #[serde(default)]
-    pub streaming: bool,
-    #[serde(default)]
-    pub is_pluely_hosted: bool,
-    #[serde(default)]
-    pub user_variables: HashMap<String, String>,
-}
-
-/// Routes to the Pluely-hosted or custom path. Text attachments are inlined into the message
+/// Routes to the Pluely-hosted or the selected custom provider. Text attachments are inlined into the message
 /// so both paths see them uniformly; only images and PDFs survive as structured attachments.
 #[tracing::instrument(skip_all, fields(
-    provider = %chat.provider.id,
-    hosted = chat.provider.is_pluely_hosted,
-    streaming = chat.provider.streaming,
+    provider = tracing::field::Empty,
     history = chat.history.len(),
     attachments = chat.attached_files.len(),
 ))]
@@ -64,7 +44,10 @@ pub(crate) async fn complete(
     asker: crate::prompt::Asker,
     on_delta: &mut impl FnMut(String) -> Result<(), LlmError>,
 ) -> Result<String, LlmError> {
-    let system_prompt = crate::prompt::system(&crate::settings::get(app), asker);
+    let settings = crate::settings::get(app);
+    let route = provider::resolve(&settings, ProviderKind::Ai)?;
+    tracing::Span::current().record("provider", route.id());
+    let system_prompt = crate::prompt::system(&settings, asker);
     let (binary, text): (Vec<_>, Vec<_>) = chat
         .attached_files
         .drain(..)
@@ -85,7 +68,7 @@ pub(crate) async fn complete(
     let screenshots = match app.state::<ScreenshotState>().get() {
         Screenshots::Off { .. } => false,
         Screenshots::On { monitor, shot } => {
-            provider::check_screenshot_provider(&chat.provider)?;
+            provider::check_screenshot_provider(&route)?;
             if let Some(shot) = shot {
                 chat.message = format!("{}\n\n{}", chat.message, shot.caption(&monitor));
                 chat.attached_files.push(AttachedFile {
@@ -101,10 +84,11 @@ pub(crate) async fn complete(
     };
     tracing::debug!(screenshots, "screenshots");
     let started = std::time::Instant::now();
-    let res = if chat.provider.is_pluely_hosted {
-        pluely::stream_pluely(app, &llm.http, chat, &system_prompt, on_delta).await
-    } else {
-        provider::stream_custom(&llm.http, &llm.secrets, chat, &system_prompt, screenshots.then_some(app), on_delta).await
+    let res = match &route {
+        Route::Pluely => pluely::stream_pluely(app, &llm.http, chat, &system_prompt, on_delta).await,
+        Route::Custom(p) => {
+            provider::stream_custom(&llm.http, &llm.secrets, p, chat, &system_prompt, screenshots.then_some(app), on_delta).await
+        }
     };
     let ms = started.elapsed().as_millis();
     match &res {
@@ -158,8 +142,24 @@ pub async fn stream_chat(
 }
 
 #[tauri::command]
-pub fn check_screenshot_provider(provider: ProviderInput) -> Result<(), String> {
-    provider::check_screenshot_provider(&provider).map_err(|e| e.to_string())
+pub fn check_screenshot_provider(app: AppHandle) -> Result<(), String> {
+    provider::resolve(&crate::settings::get(&app), ProviderKind::Ai)
+        .and_then(|route| provider::check_screenshot_provider(&route))
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+pub struct Template {
+    method: String,
+    url: String,
+    variables: Vec<String>,
+}
+
+/// What the settings form shows of a curl template.
+#[tauri::command]
+pub fn provider_template(curl: String) -> Result<Template, String> {
+    let parsed = provider::parse_curl(&curl).map_err(|e| e.to_string())?;
+    Ok(Template { method: parsed.method, url: parsed.url, variables: provider::extract_variables(&curl) })
 }
 
 #[tauri::command]
@@ -231,24 +231,4 @@ pub async fn delete_all_provider_secrets(
         .delete_all(kind, &provider_id)
         .await
         .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn pluely_selected_model_get(
-    app: AppHandle,
-) -> Result<Option<pluely::Model>, String> {
-    pluely::selected_model_get(&app).await.map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn pluely_selected_model_set(
-    db: State<'_, Db>,
-    model: pluely::Model,
-) -> Result<(), String> {
-    let json = serde_json::to_string(&model).map_err(|e| e.to_string())?;
-    db.with_conn(move |c| {
-        crate::db::queries::setting_set(c, pluely::SETTING_SELECTED_MODEL, &json)
-    })
-    .await
-    .map_err(|e| e.to_string())
 }

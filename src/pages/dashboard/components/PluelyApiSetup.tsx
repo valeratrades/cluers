@@ -3,10 +3,6 @@ import { ChevronDown } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { useApp } from "@/contexts";
 import {
-  pluelySelectedModelGet,
-  pluelySelectedModelSet,
-} from "@/lib";
-import {
   Button,
   Header,
   Switch,
@@ -42,14 +38,13 @@ export const PluelyApiSetup = () => {
   const [error, setError] = useState<string | null>(null);
   const [models, setModels] = useState<Model[]>([]);
   const [isModelsLoading, setIsModelsLoading] = useState(false);
-  const [selectedModel, setSelectedModel] = useState<Model | null>(null);
+  const selectedModel = settings.pluelySelectedModel;
   const [isPopoverOpen, setIsPopoverOpen] = useState(false);
   const [searchValue, setSearchValue] = useState("");
   const fetchInitiated = useRef(false);
   const commandListRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    loadSelectedModel();
     if (!fetchInitiated.current) {
       fetchInitiated.current = true;
       fetchModels();
@@ -74,32 +69,12 @@ export const PluelyApiSetup = () => {
     }
   };
 
-  const loadSelectedModel = async () => {
-    try {
-      const model = await pluelySelectedModelGet();
-      setSelectedModel((model as Model | null) ?? null);
-    } catch (err) {
-      console.error("Failed to load selected model:", err);
-      setSelectedModel(null);
-    }
-  };
-
-  const handleModelSelect = async (model: Model) => {
-    setSelectedModel(model);
+  const handleModelSelect = (model: Model) => {
     setIsPopoverOpen(false);
     setSearchValue("");
-
-    if (pluelyApiEnabled) {
-      const hasImageSupport = model.modality?.includes("image") ?? false;
-      await setSetting({ key: "supportsImages", value: hasImageSupport });
-    }
-
-    try {
-      await pluelySelectedModelSet(model);
-    } catch (error) {
-      console.error("Failed to save model selection:", error);
-      setError("Failed to save model selection.");
-    }
+    setSetting({ key: "pluelySelectedModel", value: model }).catch((e) =>
+      setError(`Failed to save model selection: ${e}`)
+    );
   };
 
   const handlePopoverOpenChange = (open: boolean) => {

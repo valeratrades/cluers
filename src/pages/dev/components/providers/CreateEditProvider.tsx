@@ -10,7 +10,8 @@ import {
 import { PlusIcon, SaveIcon } from "lucide-react";
 import { ReactNode } from "react";
 import { useCustomProviders } from "@/hooks";
-import { ProviderKind, TYPE_PROVIDER } from "@/types";
+import { ProviderKind } from "@/types";
+import { AI_PROVIDERS, SPEECH_TO_TEXT_PROVIDERS } from "@/config";
 import { cn } from "@/lib/utils";
 
 const Code = ({ children }: { children: ReactNode }) => (
@@ -106,13 +107,11 @@ const FORM: Record<
 
 interface CreateEditProviderProps {
   kind: ProviderKind;
-  providers: TYPE_PROVIDER[];
   customProviderHook: ReturnType<typeof useCustomProviders>;
 }
 
 export const CreateEditProvider = ({
   kind,
-  providers,
   customProviderHook,
 }: CreateEditProviderProps) => {
   const form = FORM[kind];
@@ -122,9 +121,9 @@ export const CreateEditProvider = ({
     editingProvider,
     formData,
     setFormData,
-    errors,
+    error,
     handleSave,
-    setErrors,
+    setError,
     handleAutoFill,
   } = customProviderHook;
 
@@ -134,7 +133,7 @@ export const CreateEditProvider = ({
         <Button
           onClick={() => {
             setShowForm(true);
-            setErrors({});
+            setError(null);
           }}
           variant="outline"
           className="w-full h-11 border-1 border-input/50 focus:border-primary/50 transition-colors"
@@ -156,18 +155,24 @@ export const CreateEditProvider = ({
 
             <div className="w-[120px]">
               <Selection
-                options={providers
-                  ?.filter((provider) => !provider?.isCustom)
-                  .map((provider) => ({
-                    label: provider?.id || `${form.label} Provider`,
-                    value: provider?.id || `${form.label} Provider`,
-                  }))}
+                options={(kind === "ai" ? AI_PROVIDERS : SPEECH_TO_TEXT_PROVIDERS).map(
+                  (preset) => ({ label: preset.id, value: preset.id })
+                )}
                 placeholder={"Auto-fill"}
                 onChange={(value) => {
                   handleAutoFill(value);
                 }}
               />
             </div>
+          </div>
+
+          <div className="space-y-2">
+            <Header title="Name *" description="Shown in the provider list." />
+            <TextInput
+              placeholder={`My ${form.label} provider`}
+              value={formData.name}
+              onChange={(name) => setFormData((prev) => ({ ...prev, name }))}
+            />
           </div>
 
           <div className="">
@@ -179,7 +184,7 @@ export const CreateEditProvider = ({
               <Textarea
                 className={cn(
                   "h-74 font-mono text-sm",
-                  errors.curl && "border-red-500"
+                  error && "border-red-500"
                 )}
                 placeholder={form.curlPlaceholder}
                 value={formData.curl}
@@ -187,9 +192,7 @@ export const CreateEditProvider = ({
                   setFormData((prev) => ({ ...prev, curl: e.target.value }))
                 }
               />
-              {errors.curl && (
-                <p className="text-xs text-red-500 mt-1">{errors.curl}</p>
-              )}
+              {error && <p className="text-xs text-red-500 mt-1">{error}</p>}
 
               <div className="bg-muted/50 p-4 rounded-lg space-y-4">
                 <div className="bg-card border p-3 rounded-lg">
@@ -282,7 +285,6 @@ export const CreateEditProvider = ({
                   responseContentPath: value,
                 }))
               }
-              error={errors.responseContentPath}
               notes={form.pathNotes}
             />
           </div>
@@ -300,11 +302,11 @@ export const CreateEditProvider = ({
               disabled={!formData.curl.trim()}
               className={cn(
                 "h-11 border-1 border-input/50 focus:border-primary/50 transition-colors",
-                errors.curl && "bg-red-500 hover:bg-red-600 text-white"
+                error && "bg-red-500 hover:bg-red-600 text-white"
               )}
             >
-              {errors.curl ? (
-                "Invalid cURL, try again"
+              {error ? (
+                "Invalid, try again"
               ) : (
                 <>
                   <SaveIcon className="h-4 w-4 mr-2" />

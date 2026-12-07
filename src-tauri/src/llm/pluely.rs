@@ -2,26 +2,10 @@
 //! `/api/error` machinery that used to live in `api.rs`.
 
 use crate::api::{get_api_access_key, get_app_endpoint};
-use crate::db::{queries, Db};
 use crate::llm::{commands::Chat, stream, LlmError};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tauri_plugin_machine_uid::MachineUidExt;
-
-pub const SETTING_SELECTED_MODEL: &str = "pluely_selected_model";
-
-/// The Pluely-hosted model the user picked, read from the SQLite `settings`
-/// table (not the keychain — a model choice is a preference, not a secret).
-pub async fn selected_model_get(app: &AppHandle) -> Result<Option<Model>, LlmError> {
-    let db = app.state::<Db>();
-    let raw = db
-        .with_conn(|c| queries::setting_get(c, SETTING_SELECTED_MODEL))
-        .await?;
-    match raw {
-        None => Ok(None),
-        Some(json) => Ok(Some(serde_json::from_str(&json)?)),
-    }
-}
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Model {
@@ -242,7 +226,7 @@ pub async fn stream_pluely(
     system_prompt: &str,
     on_delta: &mut impl FnMut(String) -> Result<(), LlmError>,
 ) -> Result<String, LlmError> {
-    let selected_model = selected_model_get(app).await?;
+    let selected_model = crate::settings::get(app).pluely_selected_model;
     let (provider_name, model_name) = selected_model
         .as_ref()
         .map(|m| (Some(m.provider.clone()), Some(m.model.clone())))

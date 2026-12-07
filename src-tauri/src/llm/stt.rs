@@ -5,30 +5,29 @@ use reqwest::multipart::{Form, Part};
 use tauri::AppHandle;
 
 use crate::llm::{
-    commands::ProviderInput,
-    provider::{method, parse_curl, resolve_vars, substitute_string, substitute_value},
+    provider::{method, parse_curl, resolve, resolve_vars, substitute_string, substitute_value, Provider, Route},
     secrets::{ProviderKind, Secrets},
     stream::extract_by_path,
     LlmError, LlmState, BODY_CLIP,
 };
 
-/// Entry point for every STT caller.
+/// Entry point for every STT caller; transcribes with the selected STT provider.
 /// `Ok("")` means the provider heard no speech.
-#[tracing::instrument(skip_all, fields(provider = %provider.id, hosted = provider.is_pluely_hosted, bytes = audio.len()))]
+#[tracing::instrument(skip_all, fields(provider = tracing::field::Empty, bytes = audio.len()))]
 pub async fn transcribe(
     app: &AppHandle,
     llm: &LlmState,
-    provider: &ProviderInput,
     audio: &[u8],
     mime: &str,
 ) -> Result<String, LlmError> {
+    let route = resolve(&crate::settings::get(app), ProviderKind::Stt)?;
+    tracing::Span::current().record("provider", route.id());
     let started = std::time::Instant::now();
-    let res = if provider.is_pluely_hosted {
-        crate::api::transcribe_pluely(app, &llm.http, audio)
+    let res = match &route {
+        Route::Pluely => crate::api::transcribe_pluely(app, &llm.http, audio)
             .await
-            .map_err(LlmError::PluelyStt)
-    } else {
-        transcribe_custom(&llm.http, &llm.secrets, provider, audio, mime).await
+            .map_err(LlmError::PluelyStt),
+        Route::Custom(p) => transcribe_custom(&llm.http, &llm.secrets, p, audio, mime).await,
     };
     let ms = started.elapsed().as_millis();
     match &res {
@@ -41,7 +40,7 @@ pub async fn transcribe(
 async fn transcribe_custom(
     http: &reqwest::Client,
     secrets: &Secrets,
-    p: &ProviderInput,
+    p: &Provider,
     audio: &[u8],
     mime: &str,
 ) -> Result<String, LlmError> {
@@ -123,7 +122,7 @@ async fn transcribe_custom(
 mod tests {
     use super::*;
     use crate::llm::secrets::tests::install;
-    use std::collections::HashMap;
+    use std::collections::BTreeMap;
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpListener;
 
@@ -181,17 +180,17 @@ mod tests {
             .unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let p = ProviderInput {
+        let p = Provider {
             id: case.id.to_string(),
+            name: case.id.to_string(),
             curl: case.curl.replace("HOST", &addr.to_string()),
             response_content_path: case.path.to_string(),
             streaming: false,
-            is_pluely_hosted: false,
-            user_variables: case
+            variables: case
                 .vars
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect::<HashMap<_, _>>(),
+                .collect::<BTreeMap<_, _>>(),
         };
         let http = reqwest::Client::new();
         let (req, res) = tokio::join!(
@@ -220,7 +219,7 @@ mod tests {
             Case {
                 id: "stt_openai",
                 curl: r#"curl -X POST "http://HOST/v1/audio/transcriptions" -H "Authorization: Bearer {{API_KEY}}" -H "Content-Type: multipart/form-data" -F "file={{AUDIO}}" -F "model={{MODEL}}""#,
-                vars: &[("model", "whisper-1")],
+                vars: &[("MODEL", "whisper-1")],
                 response: r#"{"text":"hi"}"#,
                 path: "text",
                 expect_req: &[
@@ -298,16 +297,16 @@ mod tests {
         let secrets = Secrets::new();
         secrets.set(ProviderKind::Ai, id, "API_KEY", "ai").await.unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let p = ProviderInput {
+        let p = Provider {
             id: id.to_string(),
+            name: id.to_string(),
             curl: format!(
                 r#"curl "http://{}/t" -H "Authorization: Bearer {{{{API_KEY}}}}" -F "file={{{{AUDIO}}}}""#,
                 listener.local_addr().unwrap()
             ),
             response_content_path: "text".to_string(),
             streaming: false,
-            is_pluely_hosted: false,
-            user_variables: HashMap::new(),
+            variables: BTreeMap::new(),
         };
         let http = reqwest::Client::new();
         tokio::select! {

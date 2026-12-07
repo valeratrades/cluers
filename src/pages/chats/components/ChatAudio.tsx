@@ -17,8 +17,8 @@ export const ChatAudio = ({
   setIsRecording,
   disabled,
 }: ChatAudioProps) => {
-  const { selectedSttProvider, settings } = useApp();
-  const isProviderConfigured = settings.pluelyApiEnabled || selectedSttProvider.provider;
+  const { settings } = useApp();
+  const isProviderConfigured = settings.pluelyApiEnabled || settings.sttProviders.selected !== null;
 
   const handleMicClick = () => {
     if (!isProviderConfigured) {

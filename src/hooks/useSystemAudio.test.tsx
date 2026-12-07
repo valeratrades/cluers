@@ -21,10 +21,6 @@ const CONTINUOUS = {
 };
 
 const APP = {
-  selectedSttProvider: { provider: "", variables: {} },
-  allSttProviders: [],
-  selectedAIProvider: { provider: "", variables: {} },
-  allAiProviders: [],
   settings: {
     vad: CONTINUOUS,
     systemAudioContext: { useSystemPrompt: true, content: "" },
@@ -34,10 +30,6 @@ const APP = {
   attachedFiles: [],
 };
 vi.mock("@/contexts", () => ({ useApp: () => APP }));
-vi.mock("@/lib", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib")>()),
-  resolveProviderInput: async () => ({}),
-}));
 
 
 let calls: Array<[string, unknown]> = [];

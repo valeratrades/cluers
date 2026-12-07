@@ -9,7 +9,6 @@ import { useApp } from "@/contexts";
 import {
   appendTurn,
   safeLocalStorage,
-  resolveProviderInput,
 } from "@/lib";
 import type { AttachedFile, ChatConversation, ChatMessage } from "@/types";
 import { STORAGE_KEYS } from "@/config";
@@ -27,8 +26,6 @@ export const useChatCompletion = (
   setMessages: Dispatch<SetStateAction<ChatConversation | null>>
 ) => {
   const {
-    selectedAIProvider,
-    allAiProviders,
     attachedFiles,
     removeAttachedFile,
     clearAttachedFiles,
@@ -90,7 +87,6 @@ export const useChatCompletion = (
       try {
         const full = await stream.run(
           {
-            provider: await resolveProviderInput(selectedAIProvider, allAiProviders),
             message,
             history: messages.messages.map(({ role, content }) => ({ role, content })),
             attachedFiles: files,
@@ -137,7 +133,7 @@ export const useChatCompletion = (
         }));
       }
     },
-    [messages, setMessages, stream.run, selectedAIProvider, allAiProviders, conversationId]
+    [messages, setMessages, stream.run, conversationId]
   );
 
   const submit = useCallback(

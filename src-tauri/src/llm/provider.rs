@@ -17,13 +17,99 @@
 
 use crate::db::schema::AttachedFile;
 use crate::llm::{
-    commands::{Chat, ProviderInput},
+    commands::Chat,
     claude_account,
     secrets::{ProviderKind, Secrets},
     stream, LlmError,
 };
+use crate::settings::Settings;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+
+/// A saved curl-template provider; `id` keys its keychain secrets.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Provider {
+    pub id: String,
+    pub name: String,
+    pub curl: String,
+    pub response_content_path: String,
+    pub streaming: bool,
+    pub variables: BTreeMap<String, String>, // non-secret `{{VAR}}` values
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Providers {
+    pub saved: Vec<Provider>,
+    pub selected: Option<String>,
+}
+
+impl Providers {
+    pub(crate) fn validate(&self, kind: ProviderKind) -> Result<(), String> {
+        let slot = match kind {
+            ProviderKind::Ai => "{{TEXT}}",
+            ProviderKind::Stt => "{{AUDIO}}",
+        };
+        for (i, p) in self.saved.iter().enumerate() {
+            if p.id.is_empty() || self.saved[..i].iter().any(|q| q.id == p.id) {
+                return Err(format!("provider id {:?} is empty or taken", p.id));
+            }
+            let invalid = |why: &str| Err(format!("{}: {why}", p.name));
+            if p.name.trim().is_empty() {
+                return invalid("a name is required");
+            }
+            if p.response_content_path.trim().is_empty() {
+                return invalid("a response content path is required");
+            }
+            if let Err(e) = parse_curl(&p.curl) {
+                return invalid(&e.to_string());
+            }
+            if !p.curl.contains(slot) {
+                return invalid(&format!("the curl has no {slot} slot"));
+            }
+            if matches!(kind, ProviderKind::Stt) && p.streaming {
+                return invalid("STT does not stream");
+            }
+        }
+        match &self.selected {
+            Some(id) if !self.saved.iter().any(|p| &p.id == id) => Err(format!("selected provider {id} is not saved")),
+            _ => Ok(()),
+        }
+    }
+}
+
+pub(crate) enum Route {
+    Pluely,
+    Custom(Provider),
+}
+
+impl Route {
+    pub(crate) fn id(&self) -> &str {
+        match self {
+            Route::Pluely => "pluely",
+            Route::Custom(p) => &p.id,
+        }
+    }
+}
+
+/// Pluely-hosted when enabled, else the selected provider of `kind`.
+pub(crate) fn resolve(settings: &Settings, kind: ProviderKind) -> Result<Route, LlmError> {
+    if settings.pluely_api_enabled {
+        return Ok(Route::Pluely);
+    }
+    let providers = match kind {
+        ProviderKind::Ai => &settings.ai_providers,
+        ProviderKind::Stt => &settings.stt_providers,
+    };
+    let id = providers.selected.as_ref().ok_or(LlmError::NoProvider(kind))?;
+    let p = providers.saved.iter().find(|p| &p.id == id);
+    Ok(Route::Custom(p.expect("set validates the selection; the import selects only saved ids").clone()))
+}
+
+/// Filled by the request itself, never by the user.
+const RESERVED: &[&str] = &[
+    "SYSTEM_PROMPT", "TEXT", "IMAGE", "IMAGE_MIME", "AUDIO", "DOCUMENT", "DOCUMENT_NAME", claude_account::VAR,
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -142,7 +228,8 @@ fn tokenize(input: &str) -> Result<Vec<String>, LlmError> {
     Ok(out)
 }
 
-fn extract_variables(template: &str) -> Vec<String> {
+/// The `{{VAR}}`s the user supplies (keychain or `Provider::variables`).
+pub(crate) fn extract_variables(template: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut rest = template;
     while let Some(start) = rest.find("{{") {
@@ -153,6 +240,7 @@ fn extract_variables(template: &str) -> Vec<String> {
             && name
                 .chars()
                 .all(|c| c.is_ascii_uppercase() || c == '_')
+            && !RESERVED.contains(&name)
             && !out.iter().any(|v| v == name)
         {
             out.push(name.to_string());
@@ -383,31 +471,18 @@ fn expand_one_array(
     out
 }
 
-/// user_variables (uppercased) ∪ keychain secrets of `kind`; keychain wins. A template without variables never touches the keychain.
+/// `Provider::variables` ∪ keychain secrets of `kind`; keychain wins. A template without variables never touches the keychain.
 /// Every non-reserved `{{VAR}}` in the template must resolve to a non-blank value.
 pub(crate) async fn resolve_vars(
     secrets: &Secrets,
     kind: ProviderKind,
-    p: &ProviderInput,
+    p: &Provider,
 ) -> Result<HashMap<String, String>, LlmError> {
-    let mut vars: HashMap<String, String> = p
-        .user_variables
-        .iter()
-        .map(|(k, v)| (k.to_ascii_uppercase(), v.clone()))
-        .collect();
+    let mut vars: HashMap<String, String> = p.variables.clone().into_iter().collect();
     if p.curl.contains(&format!("{{{{{}}}}}", claude_account::VAR)) {
         vars.insert(claude_account::VAR.to_string(), claude_account::access_token().await?);
     }
-    let needed: Vec<String> = extract_variables(&p.curl)
-        .into_iter()
-        .filter(|v| {
-            !matches!(
-                v.as_str(),
-                "SYSTEM_PROMPT" | "TEXT" | "IMAGE" | "IMAGE_MIME" | "AUDIO" | "DOCUMENT"
-                    | "DOCUMENT_NAME" | claude_account::VAR
-            )
-        })
-        .collect();
+    let needed = extract_variables(&p.curl);
     if needed.is_empty() {
         tracing::debug!(?kind, "template has no variables, keychain untouched");
         return Ok(vars); // keyless templates must work without a Secret Service
@@ -452,6 +527,7 @@ pub(crate) fn method(s: &str) -> Result<reqwest::Method, LlmError> {
 pub async fn stream_custom(
     http: &reqwest::Client,
     secrets: &Secrets,
+    p: &Provider,
     request: Chat,
     system_prompt: &str,
     screenshot: Option<&tauri::AppHandle>,
@@ -466,12 +542,11 @@ pub async fn stream_custom(
         } else {
             "DOCUMENT"
         };
-        if !request.provider.curl.contains(&format!("{{{{{token}}}}}")) {
+        if !p.curl.contains(&format!("{{{{{token}}}}}")) {
             return Err(LlmError::UnsupportedAttachment(token));
         }
     }
 
-    let p = &request.provider;
     let parsed = parse_curl(&p.curl)?;
 
     let mut vars = resolve_vars(secrets, ProviderKind::Ai, p).await?;
@@ -628,9 +703,11 @@ async fn send(
 }
 
 /// Screenshots ride on the Anthropic Messages tool protocol and the template's `{{IMAGE}}` slot.
-pub(crate) fn check_screenshot_provider(p: &ProviderInput) -> Result<(), LlmError> {
-    let anthropic = !p.is_pluely_hosted
-        && parse_curl(&p.curl)?
+pub(crate) fn check_screenshot_provider(route: &Route) -> Result<(), LlmError> {
+    let Route::Custom(p) = route else {
+        return Err(LlmError::ToolsUnsupported(route.id().into()));
+    };
+    let anthropic = parse_curl(&p.curl)?
             .url
             .split('?')
             .next()
@@ -639,7 +716,7 @@ pub(crate) fn check_screenshot_provider(p: &ProviderInput) -> Result<(), LlmErro
             .ends_with("/v1/messages");
     match anthropic && p.curl.contains("{{IMAGE}}") {
         true => Ok(()),
-        false => Err(LlmError::ToolsUnsupported(p.id.clone())),
+        false => Err(LlmError::ToolsUnsupported(p.name.clone())),
     }
 }
 
@@ -688,6 +765,34 @@ mod tests {
             ]}
         ]
     }"#;
+
+    #[test]
+    fn providers_validate() {
+        let p = |id: &str, curl: &str| Provider {
+            id: id.into(),
+            name: id.into(),
+            curl: curl.into(),
+            response_content_path: "text".into(),
+            streaming: false,
+            variables: BTreeMap::new(),
+        };
+        let ai = "curl https://x/v1 -d '{\"messages\":[{\"content\":\"{{TEXT}}\"}]}'";
+        let stt = "curl https://x/t -F file={{AUDIO}}";
+        let cases: &[(Vec<Provider>, Option<&str>, ProviderKind, bool)] = &[
+            (vec![p("a", ai)], Some("a"), ProviderKind::Ai, true),
+            (vec![p("a", ai)], None, ProviderKind::Ai, true),
+            (vec![p("a", ai)], Some("b"), ProviderKind::Ai, false),
+            (vec![p("a", ai), p("a", ai)], None, ProviderKind::Ai, false),
+            (vec![p("a", stt)], None, ProviderKind::Ai, false),
+            (vec![p("a", stt)], None, ProviderKind::Stt, true),
+            (vec![p("a", "curl 'https://x/{{TEXT}}")], None, ProviderKind::Ai, false),
+            (vec![Provider { name: " ".into(), ..p("a", ai) }], None, ProviderKind::Ai, false),
+        ];
+        for (i, (saved, selected, kind, ok)) in cases.iter().enumerate() {
+            let providers = Providers { saved: saved.clone(), selected: selected.map(String::from) };
+            assert_eq!(providers.validate(*kind).is_ok(), *ok, "case {i}: {:?}", providers.validate(*kind));
+        }
+    }
 
     #[test]
     fn parse_curl_shapes() {

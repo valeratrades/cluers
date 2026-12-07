@@ -1,38 +1,11 @@
 import { ChangeEvent, ClipboardEvent, Dispatch, SetStateAction } from "react";
-import { AttachedFile, TYPE_PROVIDER } from "@/types";
+import { AttachedFile } from "@/types";
 import { CursorType, SettingChange, Settings } from "./settings";
 
 export type IContextType = {
   settings: Settings;
   setSetting: (change: SettingChange) => Promise<void>;
-  allAiProviders: TYPE_PROVIDER[];
-  customAiProviders: TYPE_PROVIDER[];
-  selectedAIProvider: {
-    provider: string;
-    variables: Record<string, string>;
-  };
-  onSetSelectedAIProvider: ({
-    provider,
-    variables,
-  }: {
-    provider: string;
-    variables: Record<string, string>;
-  }) => void;
-  allSttProviders: TYPE_PROVIDER[];
-  customSttProviders: TYPE_PROVIDER[];
-  selectedSttProvider: {
-    provider: string;
-    variables: Record<string, string>;
-  };
-  onSetSelectedSttProvider: ({
-    provider,
-    variables,
-  }: {
-    provider: string;
-    variables: Record<string, string>;
-  }) => void;
-  loadData: () => void;
-  sttMigrationError: string | null;
+  supportsImages: boolean; // derived from the selected AI provider / Pluely model
   hasActiveLicense: boolean;
   setHasActiveLicense: Dispatch<SetStateAction<boolean>>;
   cursorType: CursorType;

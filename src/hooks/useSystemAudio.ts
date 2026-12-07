@@ -13,7 +13,6 @@ import {
   safeLocalStorage,
   generateConversationTitle,
   appendTurn,
-  resolveProviderInput,
 } from "@/lib";
 
 // Live per-chunk metrics emitted from the Rust VAD loop (~10 Hz).
@@ -132,10 +131,6 @@ export function useSystemAudio() {
   }, []);
 
   const {
-    selectedSttProvider,
-    allSttProviders,
-    selectedAIProvider,
-    allAiProviders,
     settings,
     setSetting,
     attachedFiles,
@@ -348,25 +343,13 @@ export function useSystemAudio() {
     }
   };
 
-  const buildSessionConfig = useCallback(async () => ({
-    stt: await resolveProviderInput(selectedSttProvider, allSttProviders),
-    ai: await resolveProviderInput(selectedAIProvider, allAiProviders),
-    attachedFiles,
-  }), [
-    selectedSttProvider,
-    allSttProviders,
-    selectedAIProvider,
-    allAiProviders,
-    attachedFiles,
-  ]);
-
   const startBackend = useCallback(
     async () => {
       const events = new Channel<TurnEvent>();
       events.onmessage = (e) => onTurnRef.current(e);
       await invoke("start_system_audio_capture", {
         session: {
-          config: await buildSessionConfig(),
+          config: { attachedFiles },
           history: conversationRef.current.messages.map(({ role, content }) => ({
             role,
             content,
@@ -376,17 +359,14 @@ export function useSystemAudio() {
         events,
       });
     },
-    [buildSessionConfig]
+    [attachedFiles]
   );
 
   useEffect(() => {
     if (!capturing) return; // deliberately not a dep: the session starts with the current config
-    buildSessionConfig()
-      .then((config) =>
-        invoke("system_audio_control", { control: { kind: "config", config } })
-      )
+    invoke("system_audio_control", { control: { kind: "config", config: { attachedFiles } } })
       .catch((err) => setError(`Failed to update session: ${err}`));
-  }, [buildSessionConfig]);
+  }, [attachedFiles]);
 
   const saveContextSettings = useCallback(
     (usePrompt: boolean, content: string) =>

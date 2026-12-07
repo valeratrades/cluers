@@ -18,6 +18,32 @@ export interface SelectedDevice {
   name: string;
 }
 
+/** Mirrors `pluely::Model`. */
+export interface PluelyModel {
+  provider: string;
+  name: string;
+  id: string;
+  model: string;
+  description: string;
+  modality: string;
+  isAvailable: boolean;
+}
+
+/** Mirrors `provider::Provider`; `id` keys its keychain secrets. */
+export interface Provider {
+  id: string;
+  name: string;
+  curl: string;
+  responseContentPath: string;
+  streaming: boolean;
+  variables: Record<string, string>;
+}
+
+export interface Providers {
+  saved: Provider[];
+  selected: string | null;
+}
+
 export interface Settings {
   shortcuts: ShortcutsConfig;
   vad: VadConfig;
@@ -27,7 +53,9 @@ export interface Settings {
   appIconVisible: boolean;
   autostart: boolean;
   pluelyApiEnabled: boolean;
-  supportsImages: boolean;
+  pluelySelectedModel: PluelyModel | null;
+  aiProviders: Providers;
+  sttProviders: Providers;
   systemPrompt: { text: string; savedId: number | null };
   responseLength: "short" | "medium" | "auto";
   language: string;

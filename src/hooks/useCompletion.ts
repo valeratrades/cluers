@@ -6,7 +6,6 @@ import {
   appendTurn,
   loadConversation as loadConversationFromDb,
   safeLocalStorage,
-  resolveProviderInput,
 } from "@/lib";
 import type { AttachedFile, ChatConversation, ChatMessage } from "@/types";
 import { STORAGE_KEYS } from "@/config";
@@ -23,8 +22,6 @@ interface CompletionState {
 
 export const useCompletion = () => {
   const {
-    selectedAIProvider,
-    allAiProviders,
     attachedFiles,
     addAttachedFile,
     removeAttachedFile,
@@ -73,7 +70,6 @@ export const useCompletion = () => {
       try {
         const full = await stream.run(
           {
-            provider: await resolveProviderInput(selectedAIProvider, allAiProviders),
             message,
             history: state.conversationHistory.map(({ role, content }) => ({ role, content })),
             attachedFiles: files,
@@ -121,8 +117,6 @@ export const useCompletion = () => {
     },
     [
       stream.run,
-      selectedAIProvider,
-      allAiProviders,
       state.conversationHistory,
       state.currentConversationId,
     ]

@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::db::{queries, Db, DbError};
+use crate::llm::pluely::Model;
+use crate::llm::provider::Providers;
+use crate::llm::secrets::ProviderKind;
 use crate::shortcuts::ShortcutsConfig;
 use crate::speaker::vad::VadConfig;
 
@@ -74,7 +77,9 @@ settings! {
     AppIconVisible app_icon_visible: bool = true,
     Autostart autostart: bool = true,
     PluelyApiEnabled pluely_api_enabled: bool = false,
-    SupportsImages supports_images: bool = true,
+    PluelySelectedModel pluely_selected_model: Option<Model> = None,
+    AiProviders ai_providers: Providers = Providers { saved: vec![], selected: None },
+    SttProviders stt_providers: Providers = Providers { saved: vec![], selected: None },
     SystemPrompt system_prompt: ActivePrompt = ActivePrompt { text: DEFAULT_SYSTEM_PROMPT.into(), saved_id: None },
     ResponseLength response_length: ResponseLength = ResponseLength::Auto,
     Language language: Language = Language::English,
@@ -201,10 +206,12 @@ fn apply<R: Runtime>(app: &AppHandle<R>, change: &SettingChange) -> Result<(), S
             }
             .map_err(|e| format!("autostart: {e}"))
         }
+        SettingChange::AiProviders(p) => p.validate(ProviderKind::Ai),
+        SettingChange::SttProviders(p) => p.validate(ProviderKind::Stt),
         SettingChange::SystemAudioContext(_)
         | SettingChange::AudioDevices(_)
         | SettingChange::PluelyApiEnabled(_)
-        | SettingChange::SupportsImages(_)
+        | SettingChange::PluelySelectedModel(_)
         | SettingChange::SystemPrompt(_)
         | SettingChange::ResponseLength(_)
         | SettingChange::Language(_) => Ok(()),

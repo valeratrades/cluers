@@ -1,27 +1,21 @@
-import { ProviderKind, TYPE_PROVIDER } from "@/types";
+import { ProviderKind } from "@/types";
 import { Card, Button, Header } from "@/components";
 import { EditIcon, TrashIcon } from "lucide-react";
 import { CreateEditProvider } from "./CreateEditProvider";
 import { useCustomProviders } from "@/hooks";
-import curl2Json from "@bany/curl-to-json";
 
-export const CustomProviders = ({
-  kind,
-  providers,
-}: {
-  kind: ProviderKind;
-  providers: TYPE_PROVIDER[];
-}) => {
+export const CustomProviders = ({ kind }: { kind: ProviderKind }) => {
   const label = kind === "ai" ? "AI" : "STT";
   const customProviderHook = useCustomProviders(kind);
   const {
+    providers,
     handleEdit,
     handleDelete,
     deleteConfirm,
     confirmDelete,
     cancelDelete,
   } = customProviderHook;
-  const custom = providers.filter((provider) => provider?.isCustom);
+  const custom = providers.saved;
 
   return (
     <div className="space-y-2">
@@ -34,8 +28,6 @@ export const CustomProviders = ({
         {custom.length > 0 && (
           <div className="space-y-2">
             {custom.map((provider) => {
-              const json = curl2Json(provider?.curl);
-
               return (
                 <Card
                   key={provider?.id}
@@ -44,7 +36,7 @@ export const CustomProviders = ({
                   <div className="flex items-center justify-between">
                     <div>
                       <h4 className="font-medium text-sm">
-                        {json?.url || "Invalid curl command"}
+                        {provider.name}
                       </h4>
 
                       <div className="flex items-center gap-2 mt-1">
@@ -93,11 +85,7 @@ export const CustomProviders = ({
           </div>
         )}
       </div>
-      <CreateEditProvider
-        kind={kind}
-        providers={providers}
-        customProviderHook={customProviderHook}
-      />
+      <CreateEditProvider kind={kind} customProviderHook={customProviderHook} />
 
       {deleteConfirm && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">

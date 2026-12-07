@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { STORAGE_KEYS } from "@/config";
-import type { SelectedDevice, SettingChange, Settings } from "@/types";
+import { AI_PROVIDERS, SPEECH_TO_TEXT_PROVIDERS, STORAGE_KEYS } from "@/config";
+import { setProviderSecret } from "@/lib/llm";
+import type { Provider, SelectedDevice, SettingChange, Settings } from "@/types";
 
 // Where settings lived before Rust owned them; imported once, then deleted.
 const LEGACY_KEYS = [
@@ -15,7 +16,16 @@ const LEGACY_KEYS = [
   "system_prompt",
   "selected_system_prompt_id",
   "response_settings",
+  "curl_custom_ai_providers",
+  "curl_custom_speech_providers",
+  "curl_selected_ai_provider",
+  "curl_selected_stt_provider",
 ];
+
+const LEGACY_PROVIDERS = [
+  { kind: "ai", key: "aiProviders", custom: "curl_custom_ai_providers", selected: "curl_selected_ai_provider", presets: AI_PROVIDERS },
+  { kind: "stt", key: "sttProviders", custom: "curl_custom_speech_providers", selected: "curl_selected_stt_provider", presets: SPEECH_TO_TEXT_PROVIDERS },
+] as const;
 
 export async function importLegacySettings(): Promise<void> {
   const present = LEGACY_KEYS.filter((k) => localStorage.getItem(k) !== null);
@@ -64,8 +74,6 @@ export async function importLegacySettings(): Promise<void> {
   }
   if (raw("pluely_api_enabled") !== null)
     changes.push({ key: "pluelyApiEnabled", value: raw("pluely_api_enabled") === "true" });
-  if (raw("supports_images") !== null)
-    changes.push({ key: "supportsImages", value: raw("supports_images") === "true" });
   const prompt = raw("system_prompt");
   if (prompt !== null) {
     const id = raw("selected_system_prompt_id");
@@ -76,6 +84,37 @@ export async function importLegacySettings(): Promise<void> {
     changes.push({ key: "responseLength", value: response.responseLength });
     changes.push({ key: "language", value: response.language });
     localStorage.setItem(STORAGE_KEYS.AUTO_SCROLL, String(response.autoScroll));
+  }
+
+  for (const l of LEGACY_PROVIDERS) {
+    const custom: { id: string; curl: string; responseContentPath: string; streaming?: boolean }[] | null = json(l.custom);
+    const selected: { provider: string; variables: Record<string, string> } | null = json(l.selected);
+    if (!custom && !selected) continue;
+    const saved: Provider[] = (custom ?? []).map((p) => ({
+      id: p.id,
+      name: p.curl.match(/https?:\/\/[^\s'"]+/)?.[0] ?? p.id,
+      curl: p.curl.replace(/AUDIO_BASE64/g, "AUDIO"),
+      responseContentPath: p.responseContentPath,
+      streaming: l.kind === "ai" && !!p.streaming,
+      variables: {},
+    }));
+    const preset = l.presets.find((p) => p.id === selected?.provider);
+    if (preset && !saved.some((p) => p.id === preset.id)) {
+      // same id, so its keychain secrets still match
+      const { id, curl, responseContentPath, streaming } = preset;
+      saved.push({ id, name: id, curl, responseContentPath, streaming, variables: {} });
+    }
+    const target = saved.find((p) => p.id === selected?.provider); // absent: a deleted provider stayed selected
+    if (target && selected) {
+      const { api_key, ...vars } = selected.variables;
+      if (api_key) await setProviderSecret(l.kind, target.id, "API_KEY", api_key);
+      target.variables = Object.fromEntries(
+        Object.entries(vars)
+          .filter(([, v]) => v !== "")
+          .map(([k, v]) => [k.toUpperCase(), v])
+      );
+    }
+    changes.push({ key: l.key, value: { saved, selected: target?.id ?? null } });
   }
 
   await invoke("import_settings", { changes });

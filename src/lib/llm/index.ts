@@ -3,53 +3,7 @@
 // polling. Cancellation is by per-request UUID via `cancelChat`.
 
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { AttachedFile, ProviderKind, TYPE_PROVIDER } from "@/types";
-import { shouldUsePluelyAPI } from "@/lib/functions/pluely.api";
-interface ProviderInput {
-  id: string;
-  curl: string;
-  responseContentPath: string;
-  streaming: boolean;
-  isPluelyHosted: boolean;
-  // Non-secret values only. Secret values live in the OS keychain via
-  // `setProviderSecret` and are merged in by Rust.
-  userVariables: Record<string, string>;
-}
-
-export async function resolveProviderInput(
-  selected: { provider: string; variables: Record<string, string> },
-  providers: TYPE_PROVIDER[]
-): Promise<ProviderInput> {
-  if (await shouldUsePluelyAPI()) {
-    return {
-      id: "pluely",
-      curl: "",
-      responseContentPath: "",
-      streaming: true,
-      isPluelyHosted: true,
-      userVariables: {},
-    };
-  }
-  if (!selected.provider) {
-    throw new Error("Please select a provider in settings");
-  }
-  const provider = providers.find((p) => p.id === selected.provider);
-  if (!provider) {
-    throw new Error("Invalid provider selected");
-  }
-  return {
-    id: selected.provider,
-    curl: provider.curl,
-    responseContentPath: provider.responseContentPath ?? "",
-    streaming: provider.streaming ?? false,
-    isPluelyHosted: false,
-    userVariables: Object.fromEntries(
-      Object.entries(selected.variables)
-        .filter(([, v]) => v !== "")
-        .map(([k, v]) => [k.toUpperCase(), v])
-    ),
-  };
-}
+import type { AttachedFile, ProviderKind } from "@/types";
 
 interface HistoryMessage {
   role: "user" | "assistant" | "system";
@@ -57,7 +11,6 @@ interface HistoryMessage {
 }
 
 export interface StreamChatRequest {
-  provider: ProviderInput;
   message: string;
   history: HistoryMessage[];
   attachedFiles: AttachedFile[];
@@ -69,16 +22,6 @@ type StreamChunk =
   | { kind: "done"; fullResponse: string; requestId: string };
 
 type Msg = StreamChunk | { kind: "failed"; error: unknown };
-
-export interface Model {
-  id: string;
-  name: string;
-  // Rust returns a single comma-separated string (e.g. "text,image"); we
-  // match that here so existing `.includes("image")` substring checks
-  // continue to type-check.
-  modality?: string;
-  [k: string]: any;
-}
 
 export function generateRequestId(): string {
   // Browser crypto.randomUUID is available in Tauri's webview.
@@ -168,14 +111,3 @@ export function deleteAllProviderSecrets(
 ): Promise<void> {
   return invoke("delete_all_provider_secrets", { kind, providerId });
 }
-
-// -- Pluely selected model ---------------------------------------------------
-
-export function pluelySelectedModelGet(): Promise<Model | null> {
-  return invoke("pluely_selected_model_get");
-}
-
-export function pluelySelectedModelSet(model: Model): Promise<void> {
-  return invoke("pluely_selected_model_set", { model });
-}
-

@@ -70,9 +70,7 @@ pub(crate) async fn transcribe_pluely(
     client: &reqwest::Client,
     audio_bytes: &[u8],
 ) -> Result<String, String> {
-    let selected_model = crate::llm::pluely::selected_model_get(app)
-        .await
-        .map_err(|e| e.to_string())?;
+    let selected_model = crate::settings::get(app).pluely_selected_model;
     let provider = selected_model.as_ref().map(|m| m.provider.clone());
     let model = selected_model.as_ref().map(|m| m.model.clone());
 
