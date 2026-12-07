@@ -6,7 +6,6 @@ import {
 import {
   getPlatform,
   safeLocalStorage,
-  trackAppStart,
   pluelySelectedModelGet,
 } from "@/lib";
 import { getCustomProviders, migrateSttLegacyStorage } from "@/lib/storage";
@@ -224,20 +223,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
 
   // Load data on mount
   useEffect(() => {
-    const initializeApp = async () => {
-      // Track app start
-      try {
-        const appVersion = await invoke<string>("get_app_version");
-        await trackAppStart(appVersion);
-      } catch (error) {
-        console.debug("Failed to track app start:", error);
-      }
-    };
     loadData();
     migrateSttLegacyStorage().then(loadData, (e) =>
       setSttMigrationError(String(e))
     );
-    initializeApp();
     updateCursor(cursorType);
   }, []);
 

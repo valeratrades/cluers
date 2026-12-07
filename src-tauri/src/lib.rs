@@ -31,6 +31,33 @@ fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+/// Analytics only: nothing waits on it and a failure is just logged, so it is the one capture not awaited.
+fn app_started(app: &tauri::AppHandle) {
+    use tauri_plugin_posthog::{CaptureRequest, PostHogExt};
+    let request = CaptureRequest {
+        event: "app_started".into(),
+        properties: Some(
+            [
+                ("app_version", env!("CARGO_PKG_VERSION")),
+                ("platform", std::env::consts::OS),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.into()))
+            .collect(),
+        ),
+        distinct_id: None,
+        groups: None,
+        timestamp: None,
+        anonymous: false,
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = app.posthog().capture(request).await {
+            tracing::warn!("app_started capture failed: {e}");
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
@@ -77,7 +104,6 @@ pub fn run() {
         .manage(shortcuts::MoveWindowState::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_shell::init()) // Add shell plugin
         .plugin(posthog_init(PostHogConfig {
             api_key: posthog_api_key,
@@ -155,6 +181,7 @@ pub fn run() {
         })
         .setup(move |app| {
             logging::banner(app.handle());
+            app_started(app.handle());
             // SQLite (rusqlite) state. Mirrors what tauri-plugin-sql resolved
             // for "sqlite:pluely.db": app_config_dir() + filename.
             let db_path = app
