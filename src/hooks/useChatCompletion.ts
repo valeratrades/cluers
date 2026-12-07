@@ -9,7 +9,6 @@ import { useApp } from "@/contexts";
 import {
   appendTurn,
   safeLocalStorage,
-  buildEnhancedSystemPrompt,
   resolveProviderInput,
 } from "@/lib";
 import type { AttachedFile, ChatConversation, ChatMessage } from "@/types";
@@ -30,7 +29,6 @@ export const useChatCompletion = (
   const {
     selectedAIProvider,
     allAiProviders,
-    settings,
     attachedFiles,
     removeAttachedFile,
     clearAttachedFiles,
@@ -94,7 +92,6 @@ export const useChatCompletion = (
           {
             provider: await resolveProviderInput(selectedAIProvider, allAiProviders),
             message,
-            systemPrompt: buildEnhancedSystemPrompt(settings.systemPrompt.text, settings),
             history: messages.messages.map(({ role, content }) => ({ role, content })),
             attachedFiles: files,
           },
@@ -140,7 +137,7 @@ export const useChatCompletion = (
         }));
       }
     },
-    [messages, setMessages, stream.run, selectedAIProvider, allAiProviders, settings, conversationId]
+    [messages, setMessages, stream.run, selectedAIProvider, allAiProviders, conversationId]
   );
 
   const submit = useCallback(

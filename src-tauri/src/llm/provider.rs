@@ -453,6 +453,7 @@ pub async fn stream_custom(
     http: &reqwest::Client,
     secrets: &Secrets,
     request: Chat,
+    system_prompt: &str,
     screenshot: Option<&tauri::AppHandle>,
     on_delta: &mut impl FnMut(String) -> Result<(), LlmError>,
 ) -> Result<String, LlmError> {
@@ -476,7 +477,7 @@ pub async fn stream_custom(
     let mut vars = resolve_vars(secrets, ProviderKind::Ai, p).await?;
     vars.insert(
         "SYSTEM_PROMPT".to_string(),
-        request.system_prompt.clone().unwrap_or_default(),
+        system_prompt.to_string(),
     );
 
     let mut body = match &parsed.data {

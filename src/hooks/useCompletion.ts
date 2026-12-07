@@ -5,7 +5,6 @@ import { useApp } from "@/contexts";
 import {
   appendTurn,
   loadConversation as loadConversationFromDb,
-  buildEnhancedSystemPrompt,
   safeLocalStorage,
   resolveProviderInput,
 } from "@/lib";
@@ -26,7 +25,6 @@ export const useCompletion = () => {
   const {
     selectedAIProvider,
     allAiProviders,
-    settings,
     attachedFiles,
     addAttachedFile,
     removeAttachedFile,
@@ -77,7 +75,6 @@ export const useCompletion = () => {
           {
             provider: await resolveProviderInput(selectedAIProvider, allAiProviders),
             message,
-            systemPrompt: buildEnhancedSystemPrompt(settings.systemPrompt.text, settings),
             history: state.conversationHistory.map(({ role, content }) => ({ role, content })),
             attachedFiles: files,
           },
@@ -126,7 +123,6 @@ export const useCompletion = () => {
       stream.run,
       selectedAIProvider,
       allAiProviders,
-      settings,
       state.conversationHistory,
       state.currentConversationId,
     ]

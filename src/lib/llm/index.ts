@@ -3,48 +3,8 @@
 // polling. Cancellation is by per-request UUID via `cancelChat`.
 
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { AttachedFile, ProviderKind, Settings, TYPE_PROVIDER } from "@/types";
+import type { AttachedFile, ProviderKind, TYPE_PROVIDER } from "@/types";
 import { shouldUsePluelyAPI } from "@/lib/functions/pluely.api";
-import { MARKDOWN_FORMATTING_INSTRUCTIONS } from "@/config/constants";
-import {
-  RESPONSE_LENGTHS,
-  LANGUAGES,
-} from "@/lib/response-settings.constants";
-
-/**
- * Combine the user's base system prompt with the user's response-style
- * settings (length, language) and the markdown formatting policy. This
- * is the JS-side preface that's always prepended before reaching the
- * Rust streaming engine — Rust treats whatever JS passes as opaque.
- */
-export function buildEnhancedSystemPrompt(
-  baseSystemPrompt: string,
-  responseSettings: Pick<Settings, "responseLength" | "language">
-): string {
-  const prompts: string[] = [];
-
-  if (baseSystemPrompt) {
-    prompts.push(baseSystemPrompt);
-  }
-
-  const lengthOption = RESPONSE_LENGTHS.find(
-    (l) => l.id === responseSettings.responseLength
-  );
-  if (lengthOption?.prompt?.trim()) {
-    prompts.push(lengthOption.prompt);
-  }
-
-  const languageOption = LANGUAGES.find(
-    (l) => l.id === responseSettings.language
-  );
-  if (languageOption?.prompt?.trim()) {
-    prompts.push(languageOption.prompt);
-  }
-
-  prompts.push(MARKDOWN_FORMATTING_INSTRUCTIONS);
-  return prompts.join(" ");
-}
-
 interface ProviderInput {
   id: string;
   curl: string;
@@ -99,7 +59,6 @@ interface HistoryMessage {
 export interface StreamChatRequest {
   provider: ProviderInput;
   message: string;
-  systemPrompt?: string;
   history: HistoryMessage[];
   attachedFiles: AttachedFile[];
   requestId: string;

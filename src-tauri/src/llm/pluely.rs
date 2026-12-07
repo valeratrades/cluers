@@ -239,6 +239,7 @@ pub async fn stream_pluely(
     app: &AppHandle,
     http: &reqwest::Client,
     request: Chat,
+    system_prompt: &str,
     on_delta: &mut impl FnMut(String) -> Result<(), LlmError>,
 ) -> Result<String, LlmError> {
     let selected_model = selected_model_get(app).await?;
@@ -257,12 +258,7 @@ pub async fn stream_pluely(
     };
 
     // Build messages in OpenAI-compatible shape.
-    let mut messages: Vec<serde_json::Value> = Vec::new();
-    if let Some(sp) = request.system_prompt.as_deref() {
-        if !sp.is_empty() {
-            messages.push(serde_json::json!({ "role": "system", "content": sp }));
-        }
-    }
+    let mut messages = vec![serde_json::json!({ "role": "system", "content": system_prompt })];
     for h in &request.history {
         messages.push(serde_json::json!({
             "role": h.role.as_str(),

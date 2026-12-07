@@ -37,7 +37,6 @@ vi.mock("@/contexts", () => ({ useApp: () => APP }));
 vi.mock("@/lib", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib")>()),
   resolveProviderInput: async () => ({}),
-  buildEnhancedSystemPrompt: (s: string) => s,
 }));
 
 

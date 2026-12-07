@@ -3,6 +3,7 @@ mod cli;
 mod db;
 mod llm;
 mod logging;
+mod prompt;
 mod screenshots;
 mod settings;
 mod shortcuts;

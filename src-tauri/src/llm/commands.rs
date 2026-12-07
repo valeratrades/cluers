@@ -19,8 +19,6 @@ pub struct Chat {
     pub provider: ProviderInput,
     pub message: String,
     #[serde(default)]
-    pub system_prompt: Option<String>,
-    #[serde(default)]
     pub history: Vec<provider::HistoryMessage>,
     #[serde(default)]
     pub attached_files: Vec<AttachedFile>,
@@ -63,8 +61,10 @@ pub(crate) async fn complete(
     app: &AppHandle,
     llm: &LlmState,
     mut chat: Chat,
+    asker: crate::prompt::Asker,
     on_delta: &mut impl FnMut(String) -> Result<(), LlmError>,
 ) -> Result<String, LlmError> {
+    let system_prompt = crate::prompt::system(&crate::settings::get(app), asker);
     let (binary, text): (Vec<_>, Vec<_>) = chat
         .attached_files
         .drain(..)
@@ -102,9 +102,9 @@ pub(crate) async fn complete(
     tracing::debug!(screenshots, "screenshots");
     let started = std::time::Instant::now();
     let res = if chat.provider.is_pluely_hosted {
-        pluely::stream_pluely(app, &llm.http, chat, on_delta).await
+        pluely::stream_pluely(app, &llm.http, chat, &system_prompt, on_delta).await
     } else {
-        provider::stream_custom(&llm.http, &llm.secrets, chat, screenshots.then_some(app), on_delta).await
+        provider::stream_custom(&llm.http, &llm.secrets, chat, &system_prompt, screenshots.then_some(app), on_delta).await
     };
     let ms = started.elapsed().as_millis();
     match &res {
@@ -136,7 +136,7 @@ pub async fn stream_chat(
     let result = tokio::select! {
         biased;
         _ = &mut reg.rx => Err(LlmError::Cancelled),
-        r = complete(&app, &state, request.chat, &mut on_delta) => r,
+        r = complete(&app, &state, request.chat, crate::prompt::Asker::Chat, &mut on_delta) => r,
     };
     drop(reg);
 

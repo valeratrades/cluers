@@ -6,7 +6,6 @@ import { jsLog } from "@/lib/log";
 import { useApp } from "@/contexts";
 import {
   DEFAULT_QUICK_ACTIONS,
-  DEFAULT_SYSTEM_PROMPT,
   STORAGE_KEYS,
 } from "@/config";
 import type { Settings, VadConfig } from "@/types";
@@ -15,7 +14,6 @@ import {
   generateConversationTitle,
   appendTurn,
   resolveProviderInput,
-  buildEnhancedSystemPrompt,
 } from "@/lib";
 
 // Live per-chunk metrics emitted from the Rust VAD loop (~10 Hz).
@@ -350,24 +348,15 @@ export function useSystemAudio() {
     }
   };
 
-  const buildSessionConfig = useCallback(async () => {
-    const base = useSystemPrompt
-      ? settings.systemPrompt.text
-      : contextContent || DEFAULT_SYSTEM_PROMPT;
-    return {
-      stt: await resolveProviderInput(selectedSttProvider, allSttProviders),
-      ai: await resolveProviderInput(selectedAIProvider, allAiProviders),
-      systemPrompt: buildEnhancedSystemPrompt(base, settings),
-      attachedFiles,
-    };
-  }, [
+  const buildSessionConfig = useCallback(async () => ({
+    stt: await resolveProviderInput(selectedSttProvider, allSttProviders),
+    ai: await resolveProviderInput(selectedAIProvider, allAiProviders),
+    attachedFiles,
+  }), [
     selectedSttProvider,
     allSttProviders,
     selectedAIProvider,
     allAiProviders,
-    useSystemPrompt,
-    settings,
-    contextContent,
     attachedFiles,
   ]);
 

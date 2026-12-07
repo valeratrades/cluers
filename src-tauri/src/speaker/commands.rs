@@ -3,7 +3,7 @@ use crate::db::schema::AttachedFile;
 use crate::llm::commands::{complete, Chat, ProviderInput};
 use crate::llm::provider::HistoryMessage;
 use crate::llm::{stt, LlmError, LlmState};
-use crate::speaker::turn::{Input, Output, Speaker, TurnEvent, Turns, SKIP_INSTRUCTION, SKIP_WORDS};
+use crate::speaker::turn::{Input, Output, Speaker, TurnEvent, Turns, SKIP_WORDS};
 use crate::speaker::vad::{
     apply_noise_gate, calculate_audio_metrics, Segmenter, VadConfig, VadEvent,
 };
@@ -53,7 +53,6 @@ pub struct VadCalibration {
 pub struct SessionConfig {
     stt: ProviderInput,
     ai: ProviderInput,
-    system_prompt: String,
     attached_files: Vec<AttachedFile>,
 }
 
@@ -550,7 +549,6 @@ async fn drive(
                         let chat = Chat {
                             provider: config.ai.clone(),
                             message,
-                            system_prompt: Some(format!("{}\n\n{SKIP_INSTRUCTION}", config.system_prompt)),
                             history,
                             attached_files: config.attached_files.clone(),
                         };
@@ -569,7 +567,7 @@ async fn drive(
                                         .send(TurnEvent::Delta { delta })
                                         .map_err(|e| LlmError::Channel(e.to_string()))
                                 };
-                                complete(app, llm, chat, &mut on_delta).await
+                                complete(app, llm, chat, crate::prompt::Asker::Capture, &mut on_delta).await
                             }
                             .instrument(tracing::info_span!("answer", turn = asked))
                             .boxed(),

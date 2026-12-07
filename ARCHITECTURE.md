@@ -134,6 +134,10 @@ src-tauri/src/llm/
 - **HTTP**: a single `reqwest::Client` lives in `LlmState`. SSE bodies
   are parsed via `bytes_stream()` + newline buffering; deltas are
   extracted with the provider's `response_content_path` JSON path.
+- **System prompt**: `complete` builds it from the settings on every call (`prompt::system(settings, Asker)`):
+  the base (chat: `systemPrompt`; capture: it or the capture's own context), then the response length,
+  language and formatting rules, and for a capture the SKIP rule. The renderer sends none, so a settings
+  change reaches the next answer of a live capture.
 - **One command for both paths.** Pluely-hosted vs custom is an
   internal branch on `provider.is_pluely_hosted`; the renderer doesn't
   pick a transport. STT mirrors this: every caller goes through
