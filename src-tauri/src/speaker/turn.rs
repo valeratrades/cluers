@@ -1,8 +1,6 @@
 //! Pure turn machine: segments, transcripts and replies in; LLM asks and UI events out. No IO, no clocks.
 //! Spec: `tests/it/turn.rs`.
 use super::vad::{VadConfig, HOP_MS};
-use crate::db::schema::Role;
-use crate::llm::provider::HistoryMessage;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -51,7 +49,6 @@ pub enum Input {
 pub enum Output {
     Ask {
         message: String,
-        history: Vec<HistoryMessage>,
     },
     Event(TurnEvent),
 }
@@ -88,7 +85,6 @@ struct UserRun {
 }
 
 pub struct Turns {
-    history: Vec<HistoryMessage>,
     carry: String,
     speaking: bool,
     last_end_ms: u64,
@@ -102,9 +98,8 @@ pub struct Turns {
 }
 
 impl Turns {
-    pub fn new(history: Vec<HistoryMessage>, carry: String, vad: &VadConfig) -> Self {
+    pub fn new(carry: String, vad: &VadConfig) -> Self {
         Self {
-            history,
             carry,
             speaking: false,
             last_end_ms: 0,
@@ -219,17 +214,7 @@ impl Turns {
                         "" => TurnEvent::Failed {
                             error: "model returned an empty answer".into(),
                         },
-                        _ => {
-                            self.history.push(HistoryMessage {
-                                role: Role::User,
-                                content: message.clone(),
-                            });
-                            self.history.push(HistoryMessage {
-                                role: Role::Assistant,
-                                content: answer.clone(),
-                            });
-                            TurnEvent::Answered { message, answer }
-                        }
+                        _ => TurnEvent::Answered { message, answer },
                     },
                 }));
             }
@@ -343,7 +328,6 @@ impl Turns {
             self.asking = Some(message.clone());
             out.push(Output::Ask {
                 message: message.clone(),
-                history: self.history.clone(),
             });
             out.push(Output::Event(TurnEvent::Asked { message }));
         }

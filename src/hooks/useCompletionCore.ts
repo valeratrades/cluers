@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { cancelChat, generateRequestId, streamChat, type StreamChatRequest } from "@/lib";
 import { jsLog } from "@/lib/log";
 import { useApp } from "@/contexts";
+import type { ChatConversation } from "@/types";
 
 const SCREEN_RECORDING_DENIED =
   "Screen Recording permission required. Please enable it by going to System Settings > Privacy & Security > Screen & System Audio Recording. If you don't see Pluely in the list, click the '+' button to add it. If it's already listed, make sure it's enabled. Then restart the app.";
@@ -99,6 +100,21 @@ export function useScreenshots(ask: (prompt: string) => unknown) {
 }
 
 export type UseScreenshots = ReturnType<typeof useScreenshots>;
+
+/** The current conversation Rust holds (src-tauri/src/conversation.rs); null until its first turn. */
+export function useConversation() {
+  const [conversation, setConversation] = useState<ChatConversation | null>(null);
+  useEffect(() => {
+    const changed = listen<ChatConversation | null>("conversation-changed", (e) =>
+      setConversation(e.payload)
+    );
+    invoke<ChatConversation | null>("current_conversation").then(setConversation, (e) =>
+      jsLog("error", "current_conversation failed:", e)
+    );
+    return () => void changed.then((f) => f());
+  }, []);
+  return conversation;
+}
 
 /** One in-flight LLM request per hook; a new `run` or `cancel` supersedes the previous one. */
 export function useStream(): {

@@ -11,8 +11,8 @@ const RATES: [u32; 3] = [16000, 44100, 48000];
 fn trace(outs: Vec<Output>, into: &mut Vec<String>, mut on_ask: impl FnMut()) {
     for o in outs {
         match o {
-            Output::Ask { message, history } => {
-                into.push(format!("ask {message:?} h={}", history.len()));
+            Output::Ask { message } => {
+                into.push(format!("ask {message:?}"));
                 on_ask();
             }
             Output::Event(e) => match e {
@@ -51,7 +51,7 @@ struct Sim<'a> {
 impl<'a> Sim<'a> {
     fn new(replies: &[&'a str], reply_delay_ms: u64) -> Self {
         Self {
-            turns: Turns::new(Vec::new(), String::new(), &VadConfig::default()),
+            turns: Turns::new(String::new(), &VadConfig::default()),
             replies: replies.iter().copied().collect(),
             reply_delay_ms,
             due: Vec::new(),
@@ -139,9 +139,9 @@ fn run(case: &Case, rate: u32) -> Vec<String> {
 
 // Truth: u1 +0.5s u2 (one VAD segment), +1.5s u3, +3s u4.
 const SPLIT: &[&str] = &[
-    r#"ask "u1 u2 u3" h=0"#,
+    r#"ask "u1 u2 u3""#,
     "answered",
-    r#"ask "u4" h=2"#,
+    r#"ask "u4""#,
     "answered",
 ];
 
@@ -161,9 +161,9 @@ fn fixture_turns() {
             reply_delay_ms: 0,
             replies: &["SKIP", "B"],
             want: &[
-                r#"ask "u1 u2 u3" h=0"#,
+                r#"ask "u1 u2 u3""#,
                 "skipped carried",
-                r#"ask "u1 u2 u3 u4" h=0"#,
+                r#"ask "u1 u2 u3 u4""#,
                 "answered",
             ],
         },
@@ -187,9 +187,9 @@ fn fixture_turns() {
             reply_delay_ms: 0,
             replies: &[" COPY\n", "B"],
             want: &[
-                r#"ask "u1 u2 u3" h=0"#,
+                r#"ask "u1 u2 u3""#,
                 "skipped copy",
-                r#"ask "u4" h=0"#,
+                r#"ask "u4""#,
                 "answered",
             ],
         },
@@ -334,8 +334,8 @@ fn run_scene(scene: &Scene, rate: u32) -> Vec<String> {
 fn scenes() {
     const Q: &[(&str, u64)] = &[("u1", 1000), ("u2", 4124)]; // one segment ending ~6980
     const Q3: &[(&str, u64)] = &[("u1", 1000), ("u2", 4124), ("u3", 8480)];
-    const INTERVIEWER_ONLY: &[&str] = &[r#"ask "u1 u2 u3" h=0 +2s"#, "answered"];
-    const USER_TOOK: &[&str] = &[r#"ask "u1 u2" h=0 +1s"#, "answered"];
+    const INTERVIEWER_ONLY: &[&str] = &[r#"ask "u1 u2 u3" +2s"#, "answered"];
+    const USER_TOOK: &[&str] = &[r#"ask "u1 u2" +1s"#, "answered"];
     let scenes = [
         Scene {
             name: "interviewer only",
@@ -417,7 +417,7 @@ fn scenes() {
 }
 
 fn check(inputs: Vec<Input>, want: &[&str]) {
-    let mut turns = Turns::new(Vec::new(), String::new(), &VadConfig::default());
+    let mut turns = Turns::new(String::new(), &VadConfig::default());
     let mut got = Vec::new();
     for input in inputs {
         trace(turns.push(input), &mut got, || {});
@@ -485,20 +485,20 @@ fn scripted() {
             reply("SKIP"),
         ],
         &[
-            r#"ask "q" h=0"#,
+            r#"ask "q""#,
             "skipped carried",
-            r#"ask "q\n\nsummarize" h=0"#,
+            r#"ask "q\n\nsummarize""#,
         ],
     );
     check(
         vec![seg(0, 500), heard(0, "q"), Input::Flush, reply("  ")],
-        &[r#"ask "q" h=0"#, "failed model returned an empty answer"],
+        &[r#"ask "q""#, "failed model returned an empty answer"],
     );
 }
 
 /// Replies "A" to every ask.
 fn play(inputs: Vec<Input>) -> Vec<String> {
-    let mut turns = Turns::new(Vec::new(), String::new(), &VadConfig::default());
+    let mut turns = Turns::new(String::new(), &VadConfig::default());
     let mut got = Vec::new();
     for input in inputs {
         trace(turns.push(input), &mut got, || {});
@@ -536,13 +536,13 @@ fn turn_gap_boundary() {
         let merged = gap(gap_ms - 100, tick_ms);
         assert_eq!(
             merged,
-            [r#"ask "a b" h=0"#, "answered"],
+            [r#"ask "a b""#, "answered"],
             "gap-100 tick {tick_ms}"
         );
         let split = gap(gap_ms + 100, tick_ms);
         assert_eq!(
             split,
-            [r#"ask "a" h=0"#, "answered", r#"ask "b" h=2"#, "answered"],
+            [r#"ask "a""#, "answered", r#"ask "b""#, "answered"],
             "gap+100 tick {tick_ms}"
         );
     }
@@ -556,9 +556,9 @@ fn attribution_boundaries() {
         speaker: Speaker::User,
         at_ms,
     };
-    let merged = [r#"ask "a b" h=0"#, "answered"];
-    let split = [r#"ask "a" h=0"#, "answered", r#"ask "b" h=2"#, "answered"];
-    let asked_a = [r#"ask "a" h=0"#, "answered"];
+    let merged = [r#"ask "a b""#, "answered"];
+    let split = [r#"ask "a""#, "answered", r#"ask "b""#, "answered"];
+    let asked_a = [r#"ask "a""#, "answered"];
 
     let t = 1000 + BLEED_TAIL_MS;
     let echo_tail = |run_start: u64| {

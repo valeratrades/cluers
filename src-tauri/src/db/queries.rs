@@ -1,11 +1,14 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use uuid::Uuid;
 
-use super::schema::{
-    AppendedMessage, AppendedTurn, AttachedFile, Conversation, ConversationSummary, Message,
-    NewTurn, Role, SystemPrompt,
-};
+use super::schema::{AttachedFile, Conversation, ConversationSummary, Message, Role, SystemPrompt};
 use super::DbError;
+
+pub struct NewTurn {
+    pub user: String,
+    pub attached_files: Vec<AttachedFile>,
+    pub assistant: String,
+}
 
 struct NewMessage {
     role: Role,
@@ -133,7 +136,7 @@ fn append_message(
     conn: &Connection,
     conversation_id: &str,
     msg: &NewMessage,
-) -> Result<AppendedMessage, DbError> {
+) -> Result<(), DbError> {
     // Ensure conversation exists; surface a clean error instead of an FK violation.
     let exists: i64 = conn.query_row(
         "SELECT COUNT(*) FROM conversations WHERE id = ?",
@@ -166,14 +169,15 @@ fn append_message(
          VALUES (?, ?, ?, ?, ?, ?)",
         params![id, conversation_id, msg.role.as_str(), msg.content, ts, attached],
     )?;
-    Ok(AppendedMessage { id, timestamp: ts })
+    Ok(())
 }
 
+/// Returns the conversation id; a new conversation is titled by its first user message.
 pub fn append_turn(
     conn: &mut Connection,
     conversation_id: Option<&str>,
     turn: NewTurn,
-) -> Result<AppendedTurn, DbError> {
+) -> Result<String, DbError> {
     if turn.user.trim().is_empty() || turn.assistant.trim().is_empty() {
         return Err(DbError::InvalidInput("turn message is empty"));
     }
@@ -182,7 +186,7 @@ pub fn append_turn(
         Some(id) => id.to_string(),
         None => start_conversation(&tx, &turn.user)?,
     };
-    let user = append_message(
+    append_message(
         &tx,
         &conversation_id,
         &NewMessage {
@@ -191,7 +195,7 @@ pub fn append_turn(
             attached_files: (!turn.attached_files.is_empty()).then_some(turn.attached_files),
         },
     )?;
-    let assistant = append_message(
+    append_message(
         &tx,
         &conversation_id,
         &NewMessage {
@@ -201,11 +205,7 @@ pub fn append_turn(
         },
     )?;
     tx.commit()?;
-    Ok(AppendedTurn {
-        conversation_id,
-        user,
-        assistant,
-    })
+    Ok(conversation_id)
 }
 
 pub fn delete_conversation(conn: &Connection, id: &str) -> Result<(), DbError> {
@@ -385,7 +385,7 @@ mod tests {
             base64: "AAAA".into(),
             size: 4,
         };
-        let m1 = append_message(
+        append_message(
             &conn,
             &cid,
             &NewMessage {
@@ -395,7 +395,7 @@ mod tests {
             },
         )
         .unwrap();
-        let m2 = append_message(
+        append_message(
             &conn,
             &cid,
             &NewMessage {
@@ -410,14 +410,11 @@ mod tests {
         assert_eq!(conv.id, cid);
         assert_eq!(conv.title, "hello there");
         assert_eq!(conv.messages.len(), 2);
-        assert_eq!(conv.messages[0].id, m1.id);
         assert_eq!(conv.messages[0].role, Role::User);
-        assert_eq!(conv.messages[0].timestamp, m1.timestamp);
         let af = conv.messages[0].attached_files.as_ref().unwrap();
         assert_eq!(af.len(), 1);
         assert_eq!(af[0].id, "f1");
         assert_eq!(af[0].mime, "image/png");
-        assert_eq!(conv.messages[1].id, m2.id);
         assert_eq!(conv.messages[1].role, Role::Assistant);
         assert!(conv.messages[1].attached_files.is_none());
     }
@@ -526,7 +523,7 @@ mod tests {
     fn append_assigns_monotonic_timestamp() {
         let conn = fresh();
         let cid = start_conversation(&conn, "x").unwrap();
-        let m1 = append_message(
+        append_message(
             &conn,
             &cid,
             &NewMessage {
@@ -536,7 +533,7 @@ mod tests {
             },
         )
         .unwrap();
-        let m2 = append_message(
+        append_message(
             &conn,
             &cid,
             &NewMessage {
@@ -546,7 +543,8 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(m2.timestamp > m1.timestamp);
+        let m = load_conversation(&conn, &cid).unwrap().messages;
+        assert!(m[1].timestamp > m[0].timestamp);
     }
 
     #[test]

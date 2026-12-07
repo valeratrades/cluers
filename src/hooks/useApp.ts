@@ -79,20 +79,6 @@ export const useApp = () => {
     };
   }, []);
 
-  const handleSelectConversation = (conversation: any) => {
-    // useCompletion will fetch the full conversation from SQLite by id
-    window.dispatchEvent(
-      new CustomEvent("conversationSelected", {
-        detail: { id: conversation.id },
-      })
-    );
-  };
-
-  const handleNewConversation = () => {
-    // Trigger new conversation event
-    window.dispatchEvent(new CustomEvent("newConversation"));
-  };
-
   // WINDOWS HIDE/SHOW TOGGLE WINDOW WORKAROUND FOR SHORTCUTS
   useEffect(() => {
     const unlistenPromise = listen<boolean>(
@@ -130,8 +116,6 @@ export const useApp = () => {
     isHidden,
     setIsHidden,
     shortcutError,
-    handleSelectConversation,
-    handleNewConversation,
     systemAudio,
     screenshots,
   };

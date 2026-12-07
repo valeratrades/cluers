@@ -1,9 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachedFile, ChatConversation } from "@/types/completion";
+import type { ChatConversation } from "@/types/completion";
 import type { SystemPrompt } from "@/types/system-prompts";
 
 // -- IPC-only types ----------------------------------------------------------
-// `ChatConversation`, `ChatMessage`, `AttachedFile` (in @/types/completion) and
+// `ChatConversation`, `ChatMessage` (in @/types/completion) and
 // `SystemPrompt` (in @/types/system-prompts) are the canonical shapes —
 // the Rust IPC schema mirrors them. Nothing else in this module needs to
 // re-export them.
@@ -16,23 +16,6 @@ export interface ConversationSummary {
   messageCount: number;
 }
 
-interface AppendedMessageResponse {
-  id: string;
-  timestamp: number;
-}
-
-interface NewTurn {
-  user: string;
-  attachedFiles: AttachedFile[];
-  assistant: string;
-}
-
-interface AppendedTurn {
-  conversationId: string;
-  user: AppendedMessageResponse;
-  assistant: AppendedMessageResponse;
-}
-
 // -- chat history ------------------------------------------------------------
 
 export function listConversationSummaries(): Promise<ConversationSummary[]> {
@@ -41,13 +24,6 @@ export function listConversationSummaries(): Promise<ConversationSummary[]> {
 
 export function loadConversation(id: string): Promise<ChatConversation> {
   return invoke("load_conversation", { id });
-}
-
-export function appendTurn(
-  conversationId: string | null,
-  turn: NewTurn
-): Promise<AppendedTurn> {
-  return invoke("append_turn", { conversationId, turn });
 }
 
 export function deleteConversation(id: string): Promise<void> {

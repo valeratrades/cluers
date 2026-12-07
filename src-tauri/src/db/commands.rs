@@ -3,7 +3,7 @@ use tauri::{AppHandle, State};
 use crate::settings::{self, ActivePrompt, SettingChange};
 
 use super::queries;
-use super::schema::{AppendedTurn, Conversation, ConversationSummary, NewTurn, SystemPrompt};
+use super::schema::{Conversation, ConversationSummary, SystemPrompt};
 use super::{Db, DbError};
 
 // -- chat history --------------------------------------------------------
@@ -24,22 +24,16 @@ pub async fn load_conversation(
 }
 
 #[tauri::command]
-pub async fn append_turn(
-    db: State<'_, Db>,
-    conversation_id: Option<String>,
-    turn: NewTurn,
-) -> Result<AppendedTurn, DbError> {
-    db.with_conn(move |c| queries::append_turn(c, conversation_id.as_deref(), turn)).await
+pub async fn delete_conversation(app: AppHandle, db: State<'_, Db>, id: String) -> Result<(), String> {
+    let deleted = id.clone();
+    db.with_conn(move |c| queries::delete_conversation(c, &deleted)).await.map_err(|e| e.to_string())?;
+    crate::conversation::forget(&app, Some(&id))
 }
 
 #[tauri::command]
-pub async fn delete_conversation(db: State<'_, Db>, id: String) -> Result<(), DbError> {
-    db.with_conn(move |c| queries::delete_conversation(c, &id)).await
-}
-
-#[tauri::command]
-pub async fn delete_all_conversations(db: State<'_, Db>) -> Result<(), DbError> {
-    db.with_conn(queries::delete_all_conversations).await
+pub async fn delete_all_conversations(app: AppHandle, db: State<'_, Db>) -> Result<(), String> {
+    db.with_conn(queries::delete_all_conversations).await.map_err(|e| e.to_string())?;
+    crate::conversation::forget(&app, None)
 }
 
 // -- system prompts ------------------------------------------------------

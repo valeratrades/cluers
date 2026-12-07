@@ -1,7 +1,9 @@
 // Pluely AI Speech Detection, and capture system audio (speaker output) as a stream of f32 samples.
+use crate::conversation::{Asked, SessionState};
+use crate::db::queries::NewTurn;
 use crate::db::schema::AttachedFile;
 use crate::llm::commands::{complete, Chat};
-use crate::llm::provider::{resolve, HistoryMessage};
+use crate::llm::provider::resolve;
 use crate::llm::secrets::ProviderKind;
 use crate::llm::{stt, LlmError, LlmState};
 use crate::speaker::turn::{Input, Output, Speaker, TurnEvent, Turns, SKIP_WORDS};
@@ -55,15 +57,6 @@ pub struct SessionConfig {
     attached_files: Vec<AttachedFile>,
 }
 
-/// Renderer-held session memory, seeded into each capture.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Session {
-    config: SessionConfig,
-    history: Vec<HistoryMessage>,
-    carry: String,
-}
-
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Control {
@@ -100,7 +93,7 @@ pub(crate) struct Capture {
 #[tracing::instrument(skip_all, err)]
 pub async fn start_system_audio_capture(
     app: AppHandle,
-    session: Session,
+    config: SessionConfig,
     events: Channel<TurnEvent>,
 ) -> Result<(), String> {
     let settings = crate::settings::get(&app);
@@ -165,7 +158,7 @@ pub async fn start_system_audio_capture(
                 let Some((mut mic, mut sys_seg, mut mic_seg)) = vads else {
                     let record = record.expect("kept in continuous mode");
                     let audio = recordings(&app, &mut stream, record, sr, vad.clone());
-                    drive(&app, sr, vad, audio, session, control, events).await;
+                    drive(&app, sr, vad, audio, config, control, events).await;
                     report_stream_error(&app, stream.error());
                     return;
                 };
@@ -187,7 +180,7 @@ pub async fn start_system_audio_capture(
                         ev.extend(mic_seg.push(&m).into_iter().map(|e| (Speaker::User, e))); // interviewer first: echo never precedes its source
                         (ev, seen * 1000 / sr as u64)
                     });
-                drive(&app, sr, vad, audio, session, control, events).await;
+                drive(&app, sr, vad, audio, config, control, events).await;
                 report_stream_error(&app, stream.error());
                 report_stream_error(&app, mic.error().map(|e| e.context("Microphone")));
                 report_stream_error(&app, stalled.map(anyhow::Error::msg));
@@ -429,20 +422,17 @@ async fn drive(
     sr: u32,
     mut vad: watch::Receiver<VadConfig>,
     mut audio: impl Stream<Item = (Vec<(Speaker, VadEvent)>, u64)> + Unpin,
-    session: Session,
+    mut config: SessionConfig,
     mut control: mpsc::UnboundedReceiver<Control>,
     events: Channel<TurnEvent>,
 ) {
     let llm = app.state::<LlmState>();
     let llm: &LlmState = &llm;
-    let Session {
-        mut config,
-        history,
-        carry,
-    } = session;
+    let session = app.state::<SessionState>();
     let mut vad_cfg = vad.borrow_and_update().clone();
     let continuous = !vad_cfg.enabled;
-    let mut turns = Turns::new(history, carry, &vad_cfg);
+    let mut turns = Turns::new(session.carry(), &vad_cfg);
+    let mut in_flight: Option<Asked> = None;
     let mut transcripts = FuturesUnordered::<BoxFuture<'_, (u64, Result<String, String>)>>::new();
     let mut answer: Option<BoxFuture<'_, Result<String, LlmError>>> = None;
     let mut audio_done = false;
@@ -541,8 +531,10 @@ async fn drive(
         for input in inputs {
             for out in turns.push(input) {
                 match out {
-                    Output::Ask { message, history } => {
+                    Output::Ask { message } => {
                         assert!(answer.is_none(), "Turns asks one at a time");
+                        let (at, history) = session.ask();
+                        in_flight = Some(at);
                         asked += 1;
                         tracing::info!(turn = asked, chars = message.len(), history = history.len(), "ask");
                         let chat = Chat {
@@ -575,9 +567,23 @@ async fn drive(
                         if !matches!(e, TurnEvent::Delta { .. }) {
                             tracing::debug!(event = ?e, "turn");
                         }
-                        if let Err(err) = events.send(e) {
-                            error!("Turn event channel closed, ending capture: {err}"); // its renderer is gone
-                            return;
+                        let mut saved = Ok(());
+                        match &e {
+                            TurnEvent::Asked { .. } => session.set_carry(String::new()),
+                            TurnEvent::Skipped { message, carried: true } => session.set_carry(message.clone()),
+                            TurnEvent::Answered { message, answer } => {
+                                let turn = NewTurn { user: message.clone(), attached_files: Vec::new(), assistant: answer.clone() };
+                                let at = in_flight.take().expect("answered after its ask");
+                                saved = crate::conversation::record(app, at, turn).await;
+                            }
+                            _ => {}
+                        }
+                        let failed = saved.err().map(|e| TurnEvent::Failed { error: format!("Failed to save conversation: {e}") });
+                        for e in std::iter::once(e).chain(failed) {
+                            if let Err(err) = events.send(e) {
+                                error!("Turn event channel closed, ending capture: {err}"); // its renderer is gone
+                                return;
+                            }
                         }
                     }
                 }

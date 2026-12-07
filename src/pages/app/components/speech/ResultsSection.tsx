@@ -7,7 +7,7 @@ type Props = {
   lastTranscription: string;
   lastAIResponse: string;
   isAIProcessing: boolean;
-  conversation: ChatConversation;
+  conversation: ChatConversation | null;
   conversationMode: boolean;
   setConversationMode: (mode: boolean) => void;
 };
@@ -21,7 +21,8 @@ export const ResultsSection = ({
   setConversationMode,
 }: Props) => {
   const hasResponse = lastAIResponse || isAIProcessing;
-  const hasHistory = conversation.messages.length > 2;
+  const messages = conversation?.messages ?? []; // null: no turn yet
+  const hasHistory = messages.length > 2;
 
   if (!hasResponse && !lastTranscription) {
     return null;
@@ -136,7 +137,7 @@ export const ResultsSection = ({
                 Previous
               </p>
               <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                {conversation.messages
+                {messages
                   .slice(0, -2)
                   .reverse()
                   .map((message) => (

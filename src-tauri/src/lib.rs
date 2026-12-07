@@ -1,5 +1,6 @@
 mod api;
 mod cli;
+mod conversation;
 mod db;
 mod llm;
 mod logging;
@@ -99,6 +100,7 @@ pub fn run() {
     });
     let builder = builder
         .manage(AudioState::default())
+        .manage(conversation::SessionState::default())
         .manage(speaker::PushToTalk::default())
         .manage(screenshots)
         .manage(llm::LlmState::new())
@@ -153,7 +155,9 @@ pub fn run() {
         llm::commands::delete_all_provider_secrets,
         db::commands::list_conversation_summaries,
         db::commands::load_conversation,
-        db::commands::append_turn,
+        conversation::current_conversation,
+        conversation::new_conversation,
+        conversation::open_conversation,
         db::commands::delete_conversation,
         db::commands::delete_all_conversations,
         db::commands::list_system_prompts,

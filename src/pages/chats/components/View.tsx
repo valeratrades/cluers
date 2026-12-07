@@ -21,6 +21,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { useState, useEffect } from "react";
+import { listen } from "@tauri-apps/api/event";
 import moment from "moment";
 import { useParams, useNavigate } from "react-router-dom";
 import { PageLayout } from "@/layouts";
@@ -50,13 +51,12 @@ const View = () => {
     isAttached,
   } = useHistory();
 
-  const completion = useChatCompletion(
-    conversationId as string,
-    messages,
-    setMessages
-  );
+  const completion = useChatCompletion(conversationId as string);
 
   useEffect(() => {
+    const changed = listen<ChatConversation | null>("conversation-changed", (e) => {
+      if (e.payload?.id === conversationId) setMessages(e.payload);
+    });
     const getMessages = async () => {
       try {
         const conversation = await loadConversation(conversationId as string);
@@ -67,6 +67,7 @@ const View = () => {
       }
     };
     getMessages();
+    return () => void changed.then((f) => f());
   }, [conversationId, navigate]);
 
   useEffect(() => {
@@ -154,7 +155,7 @@ const View = () => {
         />
       ) : (
         <div className="flex flex-col gap-4 pb-24 px-2">
-          {messages?.messages.map((message, index, array) => {
+          {[...(messages?.messages ?? []), ...completion.pending].map((message, index, array) => {
             const isUser = message.role === "user";
             const showDate =
               index === 0 ||

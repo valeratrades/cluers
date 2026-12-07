@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import {
   listConversationSummaries,
   deleteConversation,
@@ -16,7 +17,7 @@ interface UseHistoryReturn {
   handleDeleteConfirm: (conversationId: string) => void;
   confirmDelete: () => Promise<void>;
   cancelDelete: () => void;
-  handleAttachToOverlay: (conversationId: string) => void;
+  handleAttachToOverlay: (conversationId: string) => Promise<void>;
   handleDownload: (
     conversation: ChatConversation | null,
     e: React.MouseEvent
@@ -63,12 +64,6 @@ export function useHistory(): UseHistoryReturn {
     try {
       await deleteConversation(deleteConfirm);
       setConversations((prev) => prev.filter((c) => c.id !== deleteConfirm));
-
-      window.dispatchEvent(
-        new CustomEvent("conversationDeleted", {
-          detail: deleteConfirm,
-        })
-      );
     } catch (error) {
       console.error("Failed to delete conversation:", error);
     } finally {
@@ -80,12 +75,13 @@ export function useHistory(): UseHistoryReturn {
     setDeleteConfirm(null);
   };
 
-  const handleAttachToOverlay = (conversationId: string) => {
-    // Use localStorage to communicate between windows
-    localStorage.setItem(
-      "pluely-conversation-selected",
-      JSON.stringify({ id: conversationId, timestamp: Date.now() })
-    );
+  const handleAttachToOverlay = async (conversationId: string) => {
+    try {
+      await invoke("open_conversation", { id: conversationId });
+    } catch (error) {
+      console.error("Failed to open conversation:", error);
+      return;
+    }
     setIsAttached(true);
     setTimeout(() => {
       setIsAttached(false);

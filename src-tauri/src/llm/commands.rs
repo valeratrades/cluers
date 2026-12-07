@@ -12,22 +12,19 @@ use tauri::ipc::Channel;
 use crate::screenshots::{ScreenshotState, Screenshots};
 use tauri::{AppHandle, Manager, State};
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct Chat {
     pub message: String,
-    #[serde(default)]
     pub history: Vec<provider::HistoryMessage>,
-    #[serde(default)]
     pub attached_files: Vec<AttachedFile>,
 }
 
+/// A turn of the current conversation: its history is the session's, and the answer is recorded there.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamChatRequest {
-    #[serde(flatten)]
-    pub chat: Chat,
-    pub request_id: String,
+    message: String,
+    attached_files: Vec<AttachedFile>,
+    request_id: String,
 }
 
 /// Routes to the Pluely-hosted or the selected custom provider. Text attachments are inlined into the message
@@ -106,7 +103,9 @@ pub async fn stream_chat(
     request: StreamChatRequest,
     channel: Channel<StreamEvent>,
 ) -> Result<String, String> {
-    let request_id = request.request_id;
+    let StreamChatRequest { message, attached_files, request_id } = request;
+    let (asked, history) = app.state::<crate::conversation::SessionState>().ask();
+    let chat = Chat { message: message.clone(), history, attached_files: attached_files.clone() };
     let mut reg = state
         .cancels
         .register(request_id.clone())
@@ -120,12 +119,16 @@ pub async fn stream_chat(
     let result = tokio::select! {
         biased;
         _ = &mut reg.rx => Err(LlmError::Cancelled),
-        r = complete(&app, &state, request.chat, crate::prompt::Asker::Chat, &mut on_delta) => r,
+        r = complete(&app, &state, chat, crate::prompt::Asker::Chat, &mut on_delta) => r,
     };
     drop(reg);
 
     let full_response = match result {
-        Ok(full) => full,
+        Ok(full) => {
+            let turn = crate::db::queries::NewTurn { user: message, attached_files, assistant: full.clone() };
+            crate::conversation::record(&app, asked, turn).await?;
+            full
+        }
         Err(LlmError::Cancelled) => {
             tracing::info!("cancelled");
             String::new()

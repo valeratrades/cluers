@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useWindowResize, useGlobalShortcuts } from ".";
+import { useConversation } from "./useCompletionCore";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { jsLog } from "@/lib/log";
@@ -9,11 +10,7 @@ import {
   STORAGE_KEYS,
 } from "@/config";
 import type { Settings, VadConfig } from "@/types";
-import {
-  safeLocalStorage,
-  generateConversationTitle,
-  appendTurn,
-} from "@/lib";
+import { safeLocalStorage } from "@/lib";
 
 // Live per-chunk metrics emitted from the Rust VAD loop (~10 Hz).
 export interface VadMetrics {
@@ -42,31 +39,6 @@ type TurnEvent =
   | { kind: "skipped"; message: string; carried: boolean }
   | { kind: "noSpeech" }
   | { kind: "failed"; error: string };
-
-// Chat message interface (reusing from useCompletion)
-interface ChatMessage {
-  id: string;
-  role: "user" | "assistant" | "system";
-  content: string;
-  timestamp: number;
-}
-
-// Conversation interface (reusing from useCompletion)
-export interface ChatConversation {
-  id: string;
-  title: string;
-  messages: ChatMessage[];
-  createdAt: number;
-  updatedAt: number;
-}
-
-const EMPTY_CONVERSATION: ChatConversation = {
-  id: "",
-  title: "",
-  messages: [],
-  createdAt: 0,
-  updatedAt: 0,
-};
 
 export type useSystemAudioType = ReturnType<typeof useSystemAudio>;
 
@@ -105,30 +77,8 @@ export function useSystemAudio() {
   const [isRecordingInContinuousMode, setIsRecordingInContinuousMode] =
     useState<boolean>(false);
 
-  const [conversation, setConversation] =
-    useState<ChatConversation>(EMPTY_CONVERSATION);
-  // Source of truth for session memory; Rust is seeded from it on every capture start.
-  const conversationRef = useRef<ChatConversation>(EMPTY_CONVERSATION);
-  const carryRef = useRef<string>("");
-  // One per conversation, so turns persist in order and a reset never appends to the old one.
-  const persistRef = useRef<{ id: string | null; chain: Promise<void> }>({
-    id: null,
-    chain: Promise.resolve(),
-  });
+  const conversation = useConversation();
   const answerStartedRef = useRef<boolean>(false);
-  const updateConversation = useCallback(
-    (f: (c: ChatConversation) => ChatConversation) => {
-      conversationRef.current = f(conversationRef.current);
-      setConversation(conversationRef.current);
-    },
-    []
-  );
-  const resetConversation = useCallback(() => {
-    conversationRef.current = EMPTY_CONVERSATION;
-    setConversation(EMPTY_CONVERSATION);
-    carryRef.current = "";
-    persistRef.current = { id: null, chain: Promise.resolve() };
-  }, []);
 
   const {
     settings,
@@ -163,7 +113,7 @@ export function useSystemAudio() {
     dbg(`isRecordingInContinuousMode=${isRecordingInContinuousMode}`);
   }, [isRecordingInContinuousMode]);
   useEffect(() => {
-    dbg(`conversation: id=${conversation.id} msgs=${conversation.messages.length}`);
+    dbg(`conversation: id=${conversation?.id} msgs=${conversation?.messages.length}`);
   }, [conversation]);
 
   // Load quick actions from localStorage on mount
@@ -260,7 +210,6 @@ export function useSystemAudio() {
         setError("");
         setIsAIProcessing(true);
         setIsProcessing(false);
-        carryRef.current = "";
         answerStartedRef.current = false;
         return;
       case "delta":
@@ -271,51 +220,12 @@ export function useSystemAudio() {
           setLastAIResponse(e.delta);
         }
         return;
-      case "answered": {
+      case "answered":
         setIsAIProcessing(false);
         setLastAIResponse(e.answer);
-        const timestamp = Date.now();
-        updateConversation((c) => ({
-          ...c,
-          messages: [
-            ...c.messages,
-            {
-              id: `local_${timestamp}_user`,
-              role: "user",
-              content: e.message,
-              timestamp,
-            },
-            {
-              id: `local_${timestamp + 1}_assistant`,
-              role: "assistant",
-              content: e.answer,
-              timestamp: timestamp + 1,
-            },
-          ],
-          updatedAt: timestamp,
-          title: c.title || generateConversationTitle(e.message),
-        }));
-        const p = persistRef.current;
-        p.chain = p.chain
-          .then(async () => {
-            const turn = await appendTurn(p.id, {
-              user: e.message,
-              attachedFiles: [],
-              assistant: e.answer,
-            });
-            p.id = turn.conversationId;
-            if (persistRef.current === p) {
-              updateConversation((c) => ({ ...c, id: turn.conversationId }));
-            }
-          })
-          .catch((err) => {
-            setError(`Failed to save conversation: ${err}`);
-          });
         return;
-      }
       case "skipped":
         setIsAIProcessing(false);
-        carryRef.current = e.carried ? e.message : "";
         setSkippedNotice(
           `heard "${e.message.slice(0, 120)}" - ${
             e.carried
@@ -347,17 +257,7 @@ export function useSystemAudio() {
     async () => {
       const events = new Channel<TurnEvent>();
       events.onmessage = (e) => onTurnRef.current(e);
-      await invoke("start_system_audio_capture", {
-        session: {
-          config: { attachedFiles },
-          history: conversationRef.current.messages.map(({ role, content }) => ({
-            role,
-            content,
-          })),
-          carry: carryRef.current,
-        },
-        events,
-      });
+      await invoke("start_system_audio_capture", { config: { attachedFiles }, events });
     },
     [attachedFiles]
   );
@@ -459,8 +359,6 @@ export function useSystemAudio() {
 
       const isContinuous = !vadConfig.enabled;
 
-      resetConversation();
-
       setCapturing(true);
       setIsPopoverOpen(true);
       setIsContinuousMode(isContinuous);
@@ -476,7 +374,7 @@ export function useSystemAudio() {
       setError(errorMessage);
       setIsPopoverOpen(true);
     }
-  }, [vadConfig, startBackend, resetConversation]);
+  }, [vadConfig, startBackend]);
 
   const stopCapture = useCallback(async () => {
     // Resets all listen-mode state; the stack identifies which of the many
@@ -569,7 +467,6 @@ export function useSystemAudio() {
 
   const startNewConversation = useCallback(async () => {
     dbg(`startNewConversation called\n${new Error().stack}`);
-    resetConversation();
     setLastTranscription("");
     setLastAIResponse("");
     setError("");
@@ -577,18 +474,19 @@ export function useSystemAudio() {
     setIsProcessing(false);
     setIsAIProcessing(false);
     setIsPopoverOpen(false);
-    // Rust holds the session memory it was started with.
-    if (capturing) {
-      try {
+    try {
+      // restarted so the live turn machine drops its SKIP carry and in-flight answer with the old conversation
+      if (capturing) {
         await invoke("stop_system_audio_capture");
         setIsRecordingInContinuousMode(false);
         setRecordingProgress(0);
-        await startBackend();
-      } catch (err) {
-        setError(`Failed to restart capture: ${err}`);
       }
+      await invoke("new_conversation");
+      if (capturing) await startBackend();
+    } catch (err) {
+      setError(`Failed to start a new conversation: ${err}`);
     }
-  }, [resetConversation, capturing, startBackend]);
+  }, [capturing, startBackend]);
 
   // Update VAD configuration
   const updateVadConfiguration = useCallback(

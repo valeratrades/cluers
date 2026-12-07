@@ -5,14 +5,9 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AttachedFile, ProviderKind } from "@/types";
 
-interface HistoryMessage {
-  role: "user" | "assistant" | "system";
-  content: string;
-}
-
+/** A turn of the current conversation (Rust's session): no history, the answer is recorded there. */
 export interface StreamChatRequest {
   message: string;
-  history: HistoryMessage[];
   attachedFiles: AttachedFile[];
   requestId: string;
 }

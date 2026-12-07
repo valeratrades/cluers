@@ -50,9 +50,11 @@ re-running the migrations (the schema is already in place). The
 ### Command surface
 
 Commands are named after intent, not SQL CRUD. There is no
-`save_conversation`, `update_conversation` or rename: chat writes go only
-through `append_turn`, which persists a user+assistant pair in one transaction
-and creates the conversation when the id is null. The list/detail split is
+`save_conversation`, `update_conversation` or rename, and no write command for
+chat: turns are recorded by the conversation session (below) through
+`queries::append_turn`, which persists a user+assistant pair in one transaction
+and creates the conversation (titled by its first user message) when the id is
+null. The list/detail split is
 enforced — `list_conversation_summaries` returns summaries (no message
 bodies); `load_conversation` returns the full conversation on demand.
 
@@ -97,6 +99,28 @@ renderer ◄─ get_settings / "settings-changed" ──┘           readers: c
   variable names come from `provider_template(curl)`. `supportsImages` is derived in the renderer (selected
   provider's `{{IMAGE}}` slot, or the `pluelySelectedModel` modality).
 - Stays in localStorage (only the UI reads it): cursor type, auto-scroll, theme, quick actions.
+
+## `src-tauri/src/conversation.rs` — the conversation session
+
+One current conversation, held by Rust; typed chat (overlay and dashboard) and the capture both feed it.
+
+```
+stream_chat ─┐ ask() -> history          Session { epoch, current: Option<Conversation>, carry }
+capture Ask ─┘ ...answer... record() ──► append_turn ─► reload current ─► emit "conversation-changed"
+new_conversation / open_conversation(id) / delete_conversation(_all) of the current ─► switch: epoch+1, carry cleared
+```
+
+- `ask` snapshots the history and where the turn was asked (`Asked {epoch, id}`). `record` persists the answered
+  turn there: same epoch, into `current` (created on its first turn); after a switch, into the conversation it was
+  asked in, leaving `current` alone. So nothing answered is dropped or lands in the next conversation.
+- The renderer sends no history and persists nothing: it reads `current_conversation`, renders
+  `conversation-changed` (the whole `Option<Conversation>`, emitted under the session lock so in state order) and
+  keeps only the in-flight bubble. A turn is recorded before `stream_chat` sends `Done`.
+- The dashboard chat opens its conversation before asking, so it becomes the overlay's too; "Open in Overlay" is
+  `open_conversation`. A capture start continues the current conversation; "New conversation" switches.
+- `carry` (the capture's SKIPped text) is mirrored from `Asked`/`Skipped` turn events and seeds `Turns` on each capture
+  start, so renderer-driven restarts (VAD mode, calibration) keep it; "New conversation" restarts a live capture.
+- Lock order: db connection, then session.
 
 ## `src-tauri/src/llm/` — LLM streaming + provider secrets
 
@@ -212,8 +236,8 @@ previous fire-and-forget `report_api_error` spawns are awaited inline.
   the fixtures, regenerated with `nix develop -c src-tauri/tests/fixtures/vad/gen.sh`.
 - `turn.rs` is the pure turn machine (sans-IO: segments, transcripts, replies
   and the audio clock in; asks and `TurnEvent`s out). It decides when a turn
-  closes, joins its fragments chronologically, carries SKIPped text into the
-  next ask and orders history. The spec is `src-tauri/tests/it/turn.rs`.
+  closes, joins its fragments chronologically and carries SKIPped text into the
+  next ask. The spec is `src-tauri/tests/it/turn.rs`.
 - The mic is captured through Pulse (`@DEFAULT_SOURCE@` or a named source),
   next to the monitor. VAD mode requires it; there is no cpal. Continuous
   mode records system audio only.
@@ -243,8 +267,8 @@ previous fire-and-forget `report_api_error` spawns are awaited inline.
   time, FIFO, never cancelled by a newer turn. Stopping the capture drops
   them all. Events reach the renderer over the `Channel<TurnEvent>` passed
   to each `start_system_audio_capture`.
-- Session memory (history, SKIP carry) lives in the renderer and is seeded
-  into each start; the renderer persists answered turns via `append_turn`.
+- Each ask takes its history from the conversation session, and each answered turn is recorded there
+  (`conversation.rs`); a failed save is an extra `Failed` turn event.
 
 ## Global shortcuts
 

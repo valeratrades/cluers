@@ -2,22 +2,17 @@ import { useState, useCallback, useRef, useEffect } from "react";
 import { useWindowResize } from "./useWindow";
 import { useGlobalShortcuts } from "@/hooks";
 import { useApp } from "@/contexts";
-import {
-  appendTurn,
-  loadConversation as loadConversationFromDb,
-  safeLocalStorage,
-} from "@/lib";
-import type { AttachedFile, ChatConversation, ChatMessage } from "@/types";
+import { invoke } from "@tauri-apps/api/core";
+import { safeLocalStorage } from "@/lib";
+import type { AttachedFile } from "@/types";
 import { STORAGE_KEYS } from "@/config";
-import { useStream } from "./useCompletionCore";
+import { useConversation, useStream } from "./useCompletionCore";
 
 interface CompletionState {
   input: string;
   response: string;
   isLoading: boolean;
   error: string | null;
-  currentConversationId: string | null;
-  conversationHistory: ChatMessage[];
 }
 
 export const useCompletion = () => {
@@ -33,14 +28,13 @@ export const useCompletion = () => {
   } = useApp();
   const globalShortcuts = useGlobalShortcuts();
   const stream = useStream();
+  const conversation = useConversation();
 
   const [state, setState] = useState<CompletionState>({
     input: "",
     response: "",
     isLoading: false,
     error: null,
-    currentConversationId: null,
-    conversationHistory: [],
   });
   const [micOpen, setMicOpen] = useState(false);
   const [messageHistoryOpen, setMessageHistoryOpen] = useState(false);
@@ -68,42 +62,11 @@ export const useCompletion = () => {
         response: "",
       }));
       try {
-        const full = await stream.run(
-          {
-            message,
-            history: state.conversationHistory.map(({ role, content }) => ({ role, content })),
-            attachedFiles: files,
-          },
-          (d) => setState((prev) => ({ ...prev, response: prev.response + d }))
+        const full = await stream.run({ message, attachedFiles: files }, (d) =>
+          setState((prev) => ({ ...prev, response: prev.response + d }))
         );
         if (full === null) return false;
-        const turn = await appendTurn(state.currentConversationId, {
-          user: message,
-          attachedFiles: files,
-          assistant: full,
-        });
-        setState((prev) => ({
-          ...prev,
-          currentConversationId: turn.conversationId,
-          conversationHistory: [
-            ...prev.conversationHistory,
-            {
-              id: turn.user.id,
-              role: "user",
-              content: message,
-              timestamp: turn.user.timestamp,
-              attachedFiles: files.length > 0 ? files : undefined,
-            },
-            {
-              id: turn.assistant.id,
-              role: "assistant",
-              content: full,
-              timestamp: turn.assistant.timestamp,
-            },
-          ],
-          input: "",
-          isLoading: false,
-        }));
+        setState((prev) => ({ ...prev, input: "", isLoading: false }));
         setTimeout(() => inputRef.current?.focus(), 100);
         return true;
       } catch (e) {
@@ -115,11 +78,7 @@ export const useCompletion = () => {
         return false;
       }
     },
-    [
-      stream.run,
-      state.conversationHistory,
-      state.currentConversationId,
-    ]
+    [stream.run]
   );
 
   const submit = useCallback(
@@ -150,104 +109,20 @@ export const useCompletion = () => {
     clearAttachedFiles();
   }, [cancel, keepEngaged, clearAttachedFiles]);
 
-  const applyConversation = useCallback(
-    (conversation: ChatConversation) => {
-      stream.cancel();
-      setState((prev) => ({
-        ...prev,
-        currentConversationId: conversation.id,
-        conversationHistory: conversation.messages,
-        input: "",
-        response: "",
-        error: null,
-        isLoading: false,
-      }));
-    },
-    [stream.cancel]
-  );
-
   const startNewConversation = useCallback(() => {
     stream.cancel();
     setState((prev) => ({
       ...prev,
-      currentConversationId: null,
-      conversationHistory: [],
       input: "",
       response: "",
       error: null,
       isLoading: false,
     }));
     clearAttachedFiles();
+    invoke("new_conversation").catch((e) =>
+      setState((prev) => ({ ...prev, error: `Failed to start a new conversation: ${e}` }))
+    );
   }, [stream.cancel, clearAttachedFiles]);
-
-  // Listen for conversation events from the main ChatHistory component
-  useEffect(() => {
-    const handleConversationSelected = async (event: any) => {
-      const { id } = event.detail;
-      if (!id || typeof id !== "string") {
-        console.error("No conversation ID provided");
-        setState((prev) => ({
-          ...prev,
-          error: "Invalid conversation selected",
-        }));
-        return;
-      }
-      try {
-        const conversation = await loadConversationFromDb(id);
-        applyConversation(conversation);
-      } catch (error) {
-        console.error("Failed to load conversation:", error);
-        setState((prev) => ({
-          ...prev,
-          error: "Failed to load conversation. Please try again.",
-        }));
-      }
-    };
-
-    const handleNewConversation = () => {
-      startNewConversation();
-    };
-
-    const handleConversationDeleted = (event: any) => {
-      const deletedId = event.detail;
-      if (state.currentConversationId === deletedId) {
-        startNewConversation();
-      }
-    };
-
-    const handleStorageChange = async (e: StorageEvent) => {
-      if (e.key === "pluely-conversation-selected" && e.newValue) {
-        try {
-          const data = JSON.parse(e.newValue);
-          const { id } = data;
-          if (id && typeof id === "string") {
-            const conversation = await loadConversationFromDb(id);
-            applyConversation(conversation);
-          }
-        } catch (error) {
-          console.error("Failed to parse conversation selection:", error);
-        }
-      }
-    };
-
-    window.addEventListener("conversationSelected", handleConversationSelected);
-    window.addEventListener("newConversation", handleNewConversation);
-    window.addEventListener("conversationDeleted", handleConversationDeleted);
-    window.addEventListener("storage", handleStorageChange);
-
-    return () => {
-      window.removeEventListener(
-        "conversationSelected",
-        handleConversationSelected
-      );
-      window.removeEventListener("newConversation", handleNewConversation);
-      window.removeEventListener(
-        "conversationDeleted",
-        handleConversationDeleted
-      );
-      window.removeEventListener("storage", handleStorageChange);
-    };
-  }, [applyConversation, startNewConversation, state.currentConversationId]);
 
   const onRemoveAllFiles = () => {
     clearAttachedFiles();
@@ -378,8 +253,8 @@ export const useCompletion = () => {
     setState,
     micOpen,
     setMicOpen,
-    currentConversationId: state.currentConversationId,
-    conversationHistory: state.conversationHistory,
+    currentConversationId: conversation?.id ?? null, // null: no turn yet
+    conversationHistory: conversation?.messages ?? [],
     startNewConversation,
     messageHistoryOpen,
     setMessageHistoryOpen,

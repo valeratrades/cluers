@@ -1,16 +1,8 @@
-import {
-  useState,
-  useCallback,
-  useRef,
-  type Dispatch,
-  type SetStateAction,
-} from "react";
+import { useState, useCallback, useRef } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { useApp } from "@/contexts";
-import {
-  appendTurn,
-  safeLocalStorage,
-} from "@/lib";
-import type { AttachedFile, ChatConversation, ChatMessage } from "@/types";
+import { safeLocalStorage } from "@/lib";
+import type { AttachedFile, ChatMessage } from "@/types";
 import { STORAGE_KEYS } from "@/config";
 import { useScreenshots, useStream } from "./useCompletionCore";
 
@@ -20,11 +12,8 @@ interface ChatCompletionState {
   error: string | null;
 }
 
-export const useChatCompletion = (
-  conversationId: string,
-  messages: ChatConversation | null,
-  setMessages: Dispatch<SetStateAction<ChatConversation | null>>
-) => {
+/** Chat in a saved conversation: sending makes it Rust's current one, which records the turn. */
+export const useChatCompletion = (conversationId: string) => {
   const {
     attachedFiles,
     removeAttachedFile,
@@ -43,6 +32,7 @@ export const useChatCompletion = (
   });
   const [micOpen, setMicOpen] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  const [pending, setPending] = useState<ChatMessage[]>([]); // the turn in flight, until Rust records it
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -59,72 +49,34 @@ export const useChatCompletion = (
 
   const runTurn = useCallback(
     async (message: string, files: AttachedFile[]) => {
-      if (!messages) throw new Error("turn submitted before the conversation loaded");
-      const key = crypto.randomUUID();
-      const uId = `pending_user_${key}`;
-      const aId = `pending_assistant_${key}`;
-      const patch = (f: (ms: ChatMessage[]) => ChatMessage[], updatedAt?: number) =>
-        setMessages((prev) => {
-          if (!prev) throw new Error("conversation unloaded mid-turn");
-          return { ...prev, updatedAt: updatedAt ?? prev.updatedAt, messages: f(prev.messages) };
-        });
-      const dropPending = () => patch((ms) => ms.filter((m) => m.id !== uId && m.id !== aId));
-
-      patch((ms) => [
-        ...ms,
-        {
-          id: uId,
-          role: "user",
-          content: message,
-          timestamp: Date.now(),
-          attachedFiles: files.length > 0 ? files : undefined,
-        },
-      ]);
+      const user: ChatMessage = {
+        id: "pending_user",
+        role: "user",
+        content: message,
+        timestamp: Date.now(),
+        attachedFiles: files.length > 0 ? files : undefined,
+      };
+      setPending([user]);
       setState((prev) => ({ ...prev, input: "", isLoading: true, error: null }));
       setTimeout(scrollToBottom, 100);
 
       let text = "";
       try {
-        const full = await stream.run(
-          {
-            message,
-            history: messages.messages.map(({ role, content }) => ({ role, content })),
-            attachedFiles: files,
-          },
-          (d) => {
-            text += d;
-            patch((ms) =>
-              ms.some((m) => m.id === aId)
-                ? ms.map((m) => (m.id === aId ? { ...m, content: text } : m))
-                : [...ms, { id: aId, role: "assistant", content: text, timestamp: Date.now() }]
-            );
-            scrollToBottom();
-          }
-        );
-        if (full === null) {
-          dropPending();
-          return;
-        }
-        const turn = await appendTurn(conversationId, {
-          user: message,
-          attachedFiles: files,
-          assistant: full,
+        await invoke("open_conversation", { id: conversationId });
+        const full = await stream.run({ message, attachedFiles: files }, (d) => {
+          text += d;
+          setPending([
+            user,
+            { id: "pending_assistant", role: "assistant", content: text, timestamp: Date.now() },
+          ]);
+          scrollToBottom();
         });
-        patch(
-          (ms) =>
-            ms.map((m) =>
-              m.id === uId
-                ? { ...m, id: turn.user.id, timestamp: turn.user.timestamp }
-                : m.id === aId
-                  ? { ...m, id: turn.assistant.id, timestamp: turn.assistant.timestamp, content: full }
-                  : m
-            ),
-          turn.assistant.timestamp
-        );
+        setPending([]);
+        if (full === null) return;
         setState((prev) => ({ ...prev, isLoading: false }));
         setTimeout(() => inputRef.current?.focus(), 100);
       } catch (e) {
-        dropPending();
+        setPending([]);
         setState((prev) => ({
           ...prev,
           input: message,
@@ -133,7 +85,7 @@ export const useChatCompletion = (
         }));
       }
     },
-    [messages, setMessages, stream.run, conversationId]
+    [stream.run, conversationId]
   );
 
   const submit = useCallback(
@@ -184,5 +136,6 @@ export const useChatCompletion = (
     inputRef,
     screenshots,
     messagesEndRef,
+    pending,
   };
 };
