@@ -314,11 +314,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796333983,
-        "narHash": "sha256-KGdOf3tK0j9cSEi4nBvFRNHYy1A/ZcvTg9+Vcj+UJWA=",
+        "lastModified": 1796833827,
+        "narHash": "sha256-3O/YxmsrZwnhe6TclZfoDt8cxlYSGvRq6PyzcXqLeCA=",
         "owner": "EV-Main",
         "repo": "v_flakes",
-        "rev": "1e251c76ccd409f6258add85add8b3b95333805d",
+        "rev": "b1f7aabc7be4389e4377cbfaa1a30d335be44937",
         "type": "github"
       },
       "original": {
