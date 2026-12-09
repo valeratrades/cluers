@@ -316,13 +316,13 @@
       "locked": {
         "lastModified": 1796333983,
         "narHash": "sha256-KGdOf3tK0j9cSEi4nBvFRNHYy1A/ZcvTg9+Vcj+UJWA=",
-        "owner": "valeratrades",
+        "owner": "EV-Main",
         "repo": "v_flakes",
         "rev": "1e251c76ccd409f6258add85add8b3b95333805d",
         "type": "github"
       },
       "original": {
-        "owner": "valeratrades",
+        "owner": "EV-Main",
         "ref": "v1.6",
         "repo": "v_flakes",
         "type": "github"
