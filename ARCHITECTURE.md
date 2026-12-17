@@ -239,7 +239,10 @@ previous fire-and-forget `report_api_error` spawns are awaited inline.
   closes, joins its fragments chronologically and carries SKIPped text into the
   next ask. The spec is `src-tauri/tests/it/turn.rs`.
 - The mic is captured through Pulse (`@DEFAULT_SOURCE@` or a named source),
-  next to the monitor. VAD mode requires it; there is no cpal. Continuous
+  next to the monitor. A selected device is read only while something feeds it
+  (a sink with a playback stream, or a loopback source whose upstream is fed),
+  else the default: OBS's virtual mic falls back to the real devices while OBS
+  is closed. Each stream re-checks every second and reopens on the new source. VAD mode requires it; there is no cpal. Continuous
   mode records system audio only.
 - Push-to-talk (`speaker/push_to_talk.rs`) is the only other mic consumer
   and the renderer captures no audio. `record_push_to_talk` owns its own
