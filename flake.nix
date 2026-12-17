@@ -74,7 +74,7 @@
             fi
             # ggml numbers Vulkan devices in enumeration order; an integrated GPU first is ~15x slower
             dev=$(vulkaninfo --summary 2>/dev/null | awk '/^GPU[0-9]+:/{i=substr($1,4)+0} /PHYSICAL_DEVICE_TYPE_DISCRETE_GPU/ && d == "" {d=i} END{print d}')
-            whisper-server -m "$model" -l auto --host 127.0.0.1 --port 8178 ''${dev:+-dev "$dev"} &
+            env -u GGML_VK_VISIBLE_DEVICES whisper-server -m "$model" -l auto --host 127.0.0.1 --port 8178 ''${dev:+-dev "$dev"} & # an inherited one renumbers the devices -dev indexes
             whisper=$!
             trap 'kill $whisper 2>/dev/null || true' EXIT # already gone when the port was taken
           '';
@@ -129,19 +129,20 @@
             npmDeps = pkgs.fetchNpmDeps {
               src = ./.;
               fetcherVersion = 2;
-              hash = "sha256-JoAczNLTffa0S4U+08XDgG6LZpxhK/YmxXQPiZYs0fY=";
+              hash = "sha256-dwKqaa3+WnAPEWBmzxPGZ8/bWzfMrmzo8BQl/rsNzZE=";
             };
 
             npmFlags = [ "--legacy-peer-deps" ];
             cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
               src = ./src-tauri;
-              hash = "sha256-GJyLTzjDZ8gQ25yqjxIoHiu2VpXL8fNAlKOAxbeGFGA=";
+              hash = "sha256-Ln1ma1Kl5LzA8IBupNZmUnmJwet0wQKPqoAoUBJDf5U=";
             };
 
             nativeBuildInputs = [
               rust
               pkgs.nodejs_22
               pkgs.pkg-config
+              pkgs.mold # .cargo/config.toml links with it
               pkgs.npmHooks.npmConfigHook
               pkgs.rustPlatform.cargoSetupHook
             ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.wrapGAppsHook3 ];
