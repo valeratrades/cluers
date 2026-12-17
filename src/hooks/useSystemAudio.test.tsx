@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { useSystemAudio } from "./useSystemAudio";
 
@@ -113,4 +113,15 @@ test("rejected VAD config is shown", async () => {
   await act(async () => h().updateVadConfiguration({ ...CONTINUOUS, min_speech_ms: 30000 }));
   expect(h().error).toContain("min_speech_ms");
   expect(h().vadConfig).toEqual(CONTINUOUS);
+});
+
+test("a skipped turn leaves the shown answer under its own question", async () => {
+  const { events } = invoked("start_system_audio_capture")[0] as { events: Channel<unknown> };
+  const turn = (e: unknown) => act(async () => events.onmessage(e));
+  await turn({ kind: "asked", message: "q1" });
+  await turn({ kind: "answered", message: "q1", answer: "a1" });
+  await turn({ kind: "heard", text: "my own line" });
+  await turn({ kind: "asked", message: "my own line" });
+  await turn({ kind: "skipped", message: "my own line", carried: false });
+  expect([h().lastTranscription, h().lastAIResponse]).toEqual(["q1", "a1"]);
 });

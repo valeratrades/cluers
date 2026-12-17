@@ -72,9 +72,9 @@
               mkdir -p "$models"
               whisper-cpp-download-ggml-model large-v3-turbo-q5_0 "$models"
             fi
-            # ggml numbers Vulkan devices in enumeration order; an integrated GPU first is ~15x slower
+            # an integrated GPU is ~15x slower; GGML_VK_VISIBLE_DEVICES indexes the Vulkan list as vulkaninfo does, unlike -dev (ggml's own list)
             dev=$(vulkaninfo --summary 2>/dev/null | awk '/^GPU[0-9]+:/{i=substr($1,4)+0} /PHYSICAL_DEVICE_TYPE_DISCRETE_GPU/ && d == "" {d=i} END{print d}')
-            env -u GGML_VK_VISIBLE_DEVICES whisper-server -m "$model" -l auto --host 127.0.0.1 --port 8178 ''${dev:+-dev "$dev"} & # an inherited one renumbers the devices -dev indexes
+            env -u GGML_VK_VISIBLE_DEVICES ''${dev:+GGML_VK_VISIBLE_DEVICES="$dev"} whisper-server -m "$model" -l auto --host 127.0.0.1 --port 8178 &
             whisper=$!
             trap 'kill $whisper 2>/dev/null || true' EXIT # already gone when the port was taken
           '';

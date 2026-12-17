@@ -79,6 +79,7 @@ export function useSystemAudio() {
 
   const conversation = useConversation();
   const answerStartedRef = useRef<boolean>(false);
+  const answeredRef = useRef<string>(""); // the question of the answer on screen
 
   const {
     settings,
@@ -222,10 +223,12 @@ export function useSystemAudio() {
         return;
       case "answered":
         setIsAIProcessing(false);
+        answeredRef.current = e.message;
         setLastAIResponse(e.answer);
         return;
       case "skipped":
         setIsAIProcessing(false);
+        setLastTranscription(answeredRef.current);
         setSkippedNotice(
           `heard "${e.message.slice(0, 120)}" - ${
             e.carried
